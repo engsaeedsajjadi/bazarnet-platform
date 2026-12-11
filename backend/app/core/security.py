@@ -12,10 +12,7 @@ def hash_password(password: str) -> str:
     return password_hash.hash(password)
 
 def verify_password(password: str, hashed: str) -> bool:
-    try:
-        return password_hash.verify(password, hashed)
-    except Exception:
-        return False
+    return password_hash.verify(password, hashed)
 
 def create_access_token(user_id: UUID) -> str:
     settings = get_settings()
