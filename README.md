@@ -35,7 +35,7 @@ Relevant endpoints:
 - `GET /api/v1/organizations/{organization_id}/orders`
 - `PATCH /api/v1/orders/{order_id}/status`
 - `POST /api/v1/orders/{order_id}/weigh-tickets`
-- `GET /api/v1/orders/{order_id}/weigh-tickets`
+- `GET /api/v1/orders/{order_id}/weigh-tickets`\n- `POST /api/v1/orders/{order_id}/shipments`\n- `GET /api/v1/orders/{order_id}/shipments`\n- `PATCH /api/v1/shipments/{shipment_id}/status`\n- `GET /api/v1/markets/{market_id}/inventory-movements`
 
 This is not yet a financial settlement, tax invoice, payment gateway, or physical weighbridge driver.
 
