@@ -162,7 +162,14 @@ def create_weigh_ticket(order_id: UUID, payload: WeighTicketCreate, user: User =
     weighed_quantity = sum(previous_tickets, Decimal("0"))
     if payload.net_kg > ordered_quantity - weighed_quantity:
         raise HTTPException(status_code=409, detail="Recorded net weight would exceed the order quantity")
-    ticket = WeighTicket(market_id=market.id, order_id=order.id, ticket_number="WT-" + uuid4().hex[:10].upper(), vehicle_plate=payload.vehicle_plate.strip().upper(), gross_kg=payload.gross_kg, tare_kg=payload.tare_kg, net_kg=payload.net_kg, capture_method="manual", operator_user_id=user.id)
+    shipment = None
+    if payload.shipment_id:
+        shipment = db.get(MarketShipment, payload.shipment_id)
+        if shipment is None or shipment.order_id != order.id or shipment.status not in {"loading", "in_transit"}:
+            raise HTTPException(status_code=422, detail="Shipment must belong to this order and be loading or in transit")
+        if shipment.vehicle_plate != payload.vehicle_plate.strip().upper():
+            raise HTTPException(status_code=422, detail="Vehicle plate must match the selected shipment")
+    ticket = WeighTicket(market_id=market.id, order_id=order.id, shipment_id=shipment.id if shipment else None, ticket_number="WT-" + uuid4().hex[:10].upper(), vehicle_plate=payload.vehicle_plate.strip().upper(), gross_kg=payload.gross_kg, tare_kg=payload.tare_kg, net_kg=payload.net_kg, capture_method="manual", operator_user_id=user.id)
     db.add(ticket)
     db.add(AuditLog(organization_id=market.organization_id, actor_user_id=user.id, action="weigh_ticket.created", resource_type="weigh_ticket", resource_id=str(ticket.id)))
     db.commit()
@@ -244,6 +251,10 @@ def update_shipment_status(shipment_id: UUID, payload: ShipmentStatusUpdate, use
     }
     if payload.status not in allowed[shipment.status]:
         raise HTTPException(status_code=409, detail=f"Transition from {shipment.status} to {payload.status} is not allowed")
+    if payload.status == "delivered":
+        ticket = db.scalar(select(WeighTicket.id).where(WeighTicket.shipment_id == shipment.id))
+        if ticket is None:
+            raise HTTPException(status_code=409, detail="A weigh ticket is required before delivery confirmation")
     now = datetime.now(UTC)
     shipment.status = payload.status
     if payload.status == "in_transit":
