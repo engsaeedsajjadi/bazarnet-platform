@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
 class Organization(Base):
@@ -148,6 +148,7 @@ class TradeOrder(Base):
     idempotency_key: Mapped[str] = mapped_column(String(100), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    lines: Mapped[list["TradeOrderLine"]] = relationship(back_populates="order", cascade="all, delete-orphan", lazy="selectin")
 
 class TradeOrderLine(Base):
     __tablename__ = "trade_order_lines"
@@ -163,6 +164,7 @@ class TradeOrderLine(Base):
     quantity_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
     unit_price_irr: Mapped[Decimal] = mapped_column(Numeric(18, 0), nullable=False)
     line_total_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False)
+    order: Mapped["TradeOrder"] = relationship(back_populates="lines")
 
 class WeighTicket(Base):
     __tablename__ = "weigh_tickets"
