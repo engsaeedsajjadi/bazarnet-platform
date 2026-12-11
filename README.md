@@ -26,7 +26,7 @@ License selection is pending; no license grant is implied.
 
 ## Trade and weighing workflow
 
-The current development branch also contains the first trade workflow: publish produce lots, create buyer orders using an idempotency key, reserve inventory under row locks, confirm/cancel/complete orders, and record manual gross/tare/net weigh tickets. Order quantities and prices use PostgreSQL Numeric/Decimal. Run `docker compose exec api alembic upgrade head` after pulling the branch to apply migrations through revision `0006_lot_fulfillment`.
+The current development branch also contains the first trade workflow: publish produce lots, create buyer orders using an idempotency key, reserve inventory under row locks, confirm/cancel/complete orders, and record manual gross/tare/net weigh tickets. Order quantities and prices use PostgreSQL Numeric/Decimal. Run `docker compose exec api alembic upgrade head` after pulling the branch to apply migrations through revision `0009_inventory_movements`.
 
 Relevant endpoints:
 - `GET/POST /api/v1/markets/{market_id}/lots` (lot listing requires an organization_id query parameter)
@@ -38,3 +38,6 @@ Relevant endpoints:
 - `GET /api/v1/orders/{order_id}/weigh-tickets`
 
 This is not yet a financial settlement, tax invoice, payment gateway, or physical weighbridge driver.
+
+
+The logistics increment adds shipment scheduling for confirmed orders, driver and vehicle metadata, shipment lifecycle tracking, shipment-linked weigh tickets, and read-only inventory movement history. The latest migration chain is `0009_inventory_movements`.
