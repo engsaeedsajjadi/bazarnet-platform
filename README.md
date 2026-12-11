@@ -16,9 +16,9 @@ Enterprise platform for wholesale produce-market operations: market management, 
 - `docker-compose.yml`: local PostgreSQL/PostGIS, Redis, API, and web services.
 
 ## Local start
-Copy `.env.example` to `.env`, then run `docker compose up --build`. API health: `http://localhost:8000/health/live`; frontend: `http://localhost:3000`.
+Copy `.env.example` to `.env`, replace `JWT_SECRET_KEY` with a secure random value, then run `docker compose up --build`. Apply migrations with `docker compose exec api alembic upgrade head`. API health: `http://localhost:8000/health/live`; frontend: `http://localhost:3000`.
 
-## Engineering invariants
+## Operational API baseline\nThe API supports organization registration and login, current-user and organization listing, organization-scoped market creation and listing, stall registry, and basic stall-lease records. Market and stall endpoints enforce active organization membership and role permissions.\n\n## Engineering invariants
 Tenant/resource authorization is server-side. Money and quantities use fixed-precision decimals. Posted financial journals are immutable. Edge synchronization is idempotent and auditable. Hardware integrations are isolated behind adapters. No device protocol or tax rule is assumed without vendor documentation or legal validation.
 
 License selection is pending; no license grant is implied.
