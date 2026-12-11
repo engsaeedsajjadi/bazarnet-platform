@@ -157,6 +157,7 @@ class OrderStatusUpdate(BaseModel):
         return self
 
 class WeighTicketCreate(BaseModel):
+    shipment_id: UUID | None = None
     vehicle_plate: str = Field(min_length=4, max_length=24)
     gross_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=3)
     tare_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=3)
@@ -167,6 +168,7 @@ class WeighTicketRead(BaseModel):
     id: UUID
     market_id: UUID
     order_id: UUID
+    shipment_id: UUID | None
     ticket_number: str
     vehicle_plate: str
     gross_kg: Decimal
