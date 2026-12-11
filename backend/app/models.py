@@ -303,7 +303,121 @@ class JournalLine(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     journal_entry_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("journal_entries.id", ondelete="RESTRICT"), nullable=False)
     account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("finance_accounts.id", ondelete="RESTRICT"), nullable=False)
+    counterparty_organization_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"))
     description: Mapped[str | None] = mapped_column(String(255))
     debit_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False, default=Decimal(0), server_default="0")
     credit_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False, default=Decimal(0), server_default="0")
     journal: Mapped["JournalEntry"] = relationship(back_populates="lines")
+
+
+class MarketCommissionRule(Base):
+    __tablename__ = "market_commission_rules"
+    __table_args__ = (
+        UniqueConstraint("market_id", name="uq_market_commission_rule_market"),
+        CheckConstraint("commission_basis_points >= 0 and commission_basis_points <= 10000", name="ck_commission_basis_points"),
+        CheckConstraint("is_active in (true,false)", name="ck_commission_rule_active"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    market_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("markets.id", ondelete="RESTRICT"), nullable=False)
+    commission_basis_points: Mapped[int] = mapped_column()
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
+    updated_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class TradeInvoice(Base):
+    __tablename__ = "trade_invoices"
+    __table_args__ = (
+        UniqueConstraint("order_id", "seller_organization_id", name="uq_invoice_order_seller"),
+        UniqueConstraint("invoice_number", name="uq_trade_invoice_number"),
+        CheckConstraint("gross_amount_irr > 0 and commission_irr >= 0 and net_payable_irr >= 0", name="ck_invoice_amounts_nonnegative"),
+        CheckConstraint("gross_amount_irr = commission_irr + net_payable_irr", name="ck_invoice_amounts_balanced"),
+        CheckConstraint("paid_amount_irr >= 0 and paid_amount_irr <= gross_amount_irr", name="ck_invoice_paid_range"),
+        CheckConstraint("status in ('unpaid','partially_paid','paid')", name="ck_invoice_status"),
+        Index("ix_trade_invoices_buyer_status", "buyer_organization_id", "status"),
+        Index("ix_trade_invoices_seller_status", "seller_organization_id", "status"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    market_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("markets.id", ondelete="RESTRICT"), nullable=False)
+    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trade_orders.id", ondelete="RESTRICT"), nullable=False)
+    buyer_organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    seller_organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    invoice_number: Mapped[str] = mapped_column(String(40), nullable=False)
+    gross_amount_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False)
+    commission_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False)
+    net_payable_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False)
+    paid_amount_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False, default=Decimal(0), server_default="0")
+    commission_basis_points: Mapped[int] = mapped_column(nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="unpaid", server_default="unpaid")
+    journal_entry_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("journal_entries.id", ondelete="RESTRICT"), nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class SettlementBatch(Base):
+    __tablename__ = "settlement_batches"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "batch_number", name="uq_settlement_org_batch"),
+        CheckConstraint("total_amount_irr > 0", name="ck_settlement_total_positive"),
+        CheckConstraint("status in ('pending','paid','cancelled')", name="ck_settlement_status"),
+        Index("ix_settlement_batches_seller_status", "seller_organization_id", "status"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    seller_organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    batch_number: Mapped[str] = mapped_column(String(40), nullable=False)
+    total_amount_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending")
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class SettlementLine(Base):
+    __tablename__ = "settlement_lines"
+    __table_args__ = (UniqueConstraint("settlement_batch_id", "invoice_id", name="uq_settlement_invoice"),)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    settlement_batch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("settlement_batches.id", ondelete="RESTRICT"), nullable=False)
+    invoice_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trade_invoices.id", ondelete="RESTRICT"), nullable=False)
+    amount_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False)
+
+
+class FinancePayment(Base):
+    __tablename__ = "finance_payments"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "idempotency_key", name="uq_finance_payment_idempotency"),
+        CheckConstraint("direction in ('inbound','outbound')", name="ck_finance_payment_direction"),
+        CheckConstraint("amount_irr > 0", name="ck_finance_payment_amount_positive"),
+        CheckConstraint("status in ('confirmed','reversed')", name="ck_finance_payment_status"),
+        Index("ix_finance_payments_counterparty_date", "counterparty_organization_id", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    counterparty_organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    invoice_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("trade_invoices.id", ondelete="RESTRICT"))
+    settlement_batch_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("settlement_batches.id", ondelete="RESTRICT"))
+    direction: Mapped[str] = mapped_column(String(12), nullable=False)
+    amount_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False)
+    method: Mapped[str] = mapped_column(String(30), nullable=False)
+    reference: Mapped[str] = mapped_column(String(120), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="confirmed", server_default="confirmed")
+    journal_entry_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("journal_entries.id", ondelete="RESTRICT"), nullable=False)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class BankReconciliationLine(Base):
+    __tablename__ = "bank_reconciliation_lines"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "statement_reference", name="uq_bank_recon_reference"),
+        CheckConstraint("amount_irr <> 0", name="ck_bank_recon_nonzero"),
+        CheckConstraint("status in ('matched','unmatched')", name="ck_bank_recon_status"),
+        Index("ix_bank_recon_org_date", "organization_id", "statement_date"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    payment_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("finance_payments.id", ondelete="RESTRICT"))
+    statement_reference: Mapped[str] = mapped_column(String(120), nullable=False)
+    statement_date: Mapped[date] = mapped_column(Date, nullable=False)
+    amount_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="unmatched", server_default="unmatched")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
