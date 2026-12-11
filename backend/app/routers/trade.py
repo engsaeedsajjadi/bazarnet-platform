@@ -7,8 +7,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_permission
-from app.models import AuditLog, Market, Organization, ProduceLot, TradeOrder, TradeOrderLine, User, WeighTicket
-from app.schemas import LotCreate, LotRead, OrderCreate, OrderRead, OrderStatusUpdate, WeighTicketCreate, WeighTicketRead
+from app.models import AuditLog, Market, MarketShipment, Organization, ProduceLot, TradeOrder, TradeOrderLine, User, WeighTicket
+from app.schemas import LotCreate, LotRead, OrderCreate, OrderRead, OrderStatusUpdate, ShipmentCreate, ShipmentRead, ShipmentStatusUpdate, WeighTicketCreate, WeighTicketRead
 
 router = APIRouter(tags=["produce, orders and weighing"])
 
@@ -186,3 +186,71 @@ def list_buyer_orders(organization_id: UUID, user: User = Depends(get_current_us
     if organization is None or organization.organization_type != "buyer":
         raise HTTPException(status_code=404, detail="Buyer organization not found")
     return list(db.scalars(select(TradeOrder).where(TradeOrder.buyer_organization_id == organization_id).order_by(TradeOrder.created_at.desc())).all())
+
+
+@router.post("/orders/{order_id}/shipments", response_model=ShipmentRead, status_code=status.HTTP_201_CREATED)
+def create_shipment(order_id: UUID, payload: ShipmentCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    order = db.scalar(select(TradeOrder).where(TradeOrder.id == order_id).with_for_update())
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    market = _market(order.market_id, user, db, "orders.fulfill")
+    if order.status != "confirmed":
+        raise HTTPException(status_code=409, detail="Only confirmed orders can be scheduled for shipment")
+    logistics_org = db.get(Organization, payload.logistics_organization_id)
+    if logistics_org is None or not logistics_org.is_active or logistics_org.organization_type != "logistics":
+        raise HTTPException(status_code=422, detail="Active logistics organization is required")
+    if payload.planned_at.tzinfo is None:
+        raise HTTPException(status_code=422, detail="planned_at must include a timezone offset")
+    shipment = MarketShipment(
+        order_id=order.id,
+        logistics_organization_id=logistics_org.id,
+        shipment_number="SHP-" + uuid4().hex[:10].upper(),
+        vehicle_plate=payload.vehicle_plate.strip().upper(),
+        driver_name=payload.driver_name,
+        driver_phone=payload.driver_phone,
+        status="planned",
+        planned_at=payload.planned_at,
+        created_by_user_id=user.id,
+    )
+    db.add(shipment)
+    db.add(AuditLog(organization_id=market.organization_id, actor_user_id=user.id, action="shipment.created", resource_type="market_shipment", resource_id=str(shipment.id)))
+    db.commit()
+    db.refresh(shipment)
+    return shipment
+
+@router.get("/orders/{order_id}/shipments", response_model=list[ShipmentRead])
+def list_shipments(order_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    order = db.get(TradeOrder, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    _market(order.market_id, user, db, "orders.read")
+    return list(db.scalars(select(MarketShipment).where(MarketShipment.order_id == order.id).order_by(MarketShipment.planned_at)).all())
+
+@router.patch("/shipments/{shipment_id}/status", response_model=ShipmentRead)
+def update_shipment_status(shipment_id: UUID, payload: ShipmentStatusUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    shipment = db.scalar(select(MarketShipment).where(MarketShipment.id == shipment_id).with_for_update())
+    if shipment is None:
+        raise HTTPException(status_code=404, detail="Shipment not found")
+    order = db.get(TradeOrder, shipment.order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    market = _market(order.market_id, user, db, "orders.fulfill")
+    allowed = {
+        "planned": {"loading", "cancelled"},
+        "loading": {"in_transit", "cancelled"},
+        "in_transit": {"delivered"},
+        "delivered": set(),
+        "cancelled": set(),
+    }
+    if payload.status not in allowed[shipment.status]:
+        raise HTTPException(status_code=409, detail=f"Transition from {shipment.status} to {payload.status} is not allowed")
+    now = datetime.now(UTC)
+    shipment.status = payload.status
+    if payload.status == "in_transit":
+        shipment.dispatched_at = now
+    if payload.status == "delivered":
+        shipment.delivered_at = now
+    db.add(AuditLog(organization_id=market.organization_id, actor_user_id=user.id, action=f"shipment.{payload.status}", resource_type="market_shipment", resource_id=str(shipment.id)))
+    db.commit()
+    db.refresh(shipment)
+    return shipment
