@@ -1,0 +1,138 @@
+from datetime import UTC, datetime
+from decimal import Decimal
+from uuid import UUID, uuid4
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from app.core.database import get_db
+from app.core.dependencies import get_current_user, require_permission
+from app.models import AuditLog, Market, Organization, ProduceLot, TradeOrder, TradeOrderLine, User, WeighTicket
+from app.schemas import LotCreate, LotRead, OrderCreate, OrderRead, OrderStatusUpdate, WeighTicketCreate, WeighTicketRead
+
+router = APIRouter(tags=["produce, orders and weighing"])
+
+def _market(market_id: UUID, user: User, db: Session, permission: str) -> Market:
+    market = db.get(Market, market_id)
+    if market is None or not market.is_active:
+        raise HTTPException(status_code=404, detail="Market not found")
+    require_permission(market.organization_id, user, db, permission)
+    return market
+
+def _order_number() -> str:
+    return "BN-" + datetime.now(UTC).strftime("%y%m%d") + "-" + uuid4().hex[:8].upper()
+
+@router.get("/markets/{market_id}/lots", response_model=list[LotRead])
+def list_lots(market_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _market(market_id, user, db, "lots.read")
+    return list(db.scalars(select(ProduceLot).where(ProduceLot.market_id == market_id, ProduceLot.status == "published").order_by(ProduceLot.created_at.desc())).all())
+
+@router.post("/markets/{market_id}/lots", response_model=LotRead, status_code=status.HTTP_201_CREATED)
+def create_lot(market_id: UUID, payload: LotCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    market = _market(market_id, user, db, "lots.write")
+    seller = db.get(Organization, payload.seller_organization_id)
+    if seller is None or not seller.is_active or seller.organization_type not in {"supplier", "stallholder"}:
+        raise HTTPException(status_code=422, detail="Active supplier or stallholder organization is required")
+    lot = ProduceLot(market_id=market.id, seller_organization_id=seller.id, product_name=payload.product_name.strip(), grade=payload.grade, origin=payload.origin, harvest_date=payload.harvest_date, quantity_kg=payload.quantity_kg, reserved_kg=Decimal("0"), unit_price_irr=payload.unit_price_irr, status="published")
+    db.add(lot)
+    try:
+        db.flush()
+        db.add(AuditLog(organization_id=market.organization_id, actor_user_id=user.id, action="lot.published", resource_type="produce_lot", resource_id=str(lot.id)))
+        db.commit()
+        db.refresh(lot)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Could not publish produce lot")
+    return lot
+
+@router.post("/markets/{market_id}/orders", response_model=OrderRead, status_code=status.HTTP_201_CREATED)
+def create_order(market_id: UUID, payload: OrderCreate, idempotency_key: str = Header(min_length=8, max_length=100, alias="Idempotency-Key"), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _market(market_id, user, db, "orders.write")
+    buyer = db.get(Organization, payload.buyer_organization_id)
+    if buyer is None or not buyer.is_active or buyer.organization_type != "buyer":
+        raise HTTPException(status_code=422, detail="Active buyer organization is required")
+    existing = db.scalar(select(TradeOrder).where(TradeOrder.buyer_organization_id == buyer.id, TradeOrder.idempotency_key == idempotency_key))
+    if existing:
+        return existing
+    order = TradeOrder(market_id=market_id, buyer_organization_id=buyer.id, order_number=_order_number(), status="pending", total_amount_irr=Decimal("0"), idempotency_key=idempotency_key)
+    total = Decimal("0")
+    try:
+        db.add(order)
+        db.flush()
+        for item in payload.items:
+            lot = db.scalar(select(ProduceLot).where(ProduceLot.id == item.produce_lot_id, ProduceLot.market_id == market_id).with_for_update())
+            if lot is None or lot.status != "published":
+                raise HTTPException(status_code=404, detail="A selected produce lot is unavailable")
+            available = lot.quantity_kg - lot.reserved_kg
+            if item.quantity_kg > available:
+                raise HTTPException(status_code=409, detail=f"Insufficient available quantity for lot {lot.id}")
+            line_total = item.quantity_kg * lot.unit_price_irr
+            lot.reserved_kg += item.quantity_kg
+            if lot.reserved_kg == lot.quantity_kg:
+                lot.status = "sold_out"
+            total += line_total
+            db.add(TradeOrderLine(order_id=order.id, produce_lot_id=lot.id, seller_organization_id=lot.seller_organization_id, product_name_snapshot=lot.product_name, quantity_kg=item.quantity_kg, unit_price_irr=lot.unit_price_irr, line_total_irr=line_total))
+        order.total_amount_irr = total
+        db.add(AuditLog(organization_id=db.get(Market, market_id).organization_id, actor_user_id=user.id, action="order.created", resource_type="trade_order", resource_id=str(order.id)))
+        db.commit()
+        db.refresh(order)
+        return order
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        existing = db.scalar(select(TradeOrder).where(TradeOrder.buyer_organization_id == buyer.id, TradeOrder.idempotency_key == idempotency_key))
+        if existing:
+            return existing
+        raise HTTPException(status_code=409, detail="Order could not be created; retry with the same idempotency key")
+
+@router.get("/markets/{market_id}/orders", response_model=list[OrderRead])
+def list_orders(market_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _market(market_id, user, db, "orders.read")
+    return list(db.scalars(select(TradeOrder).where(TradeOrder.market_id == market_id).order_by(TradeOrder.created_at.desc())).all())
+
+@router.patch("/orders/{order_id}/status", response_model=OrderRead)
+def update_order_status(order_id: UUID, payload: OrderStatusUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    order = db.scalar(select(TradeOrder).where(TradeOrder.id == order_id).with_for_update())
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    market = _market(order.market_id, user, db, "orders.fulfill" if payload.status in {"confirmed","completed"} else "orders.write")
+    allowed = {"pending": {"confirmed","cancelled"}, "confirmed": {"completed","cancelled"}, "cancelled": set(), "completed": set()}
+    if payload.status not in allowed[order.status]:
+        raise HTTPException(status_code=409, detail=f"Transition from {order.status} to {payload.status} is not allowed")
+    if payload.status == "completed":
+        ticket = db.scalar(select(WeighTicket.id).where(WeighTicket.order_id == order.id))
+        if ticket is None:
+            raise HTTPException(status_code=409, detail="A weigh ticket is required before completing an order")
+    if payload.status == "cancelled":
+        lines = db.scalars(select(TradeOrderLine).where(TradeOrderLine.order_id == order.id)).all()
+        for line in lines:
+            lot = db.scalar(select(ProduceLot).where(ProduceLot.id == line.produce_lot_id).with_for_update())
+            if lot:
+                lot.reserved_kg = max(Decimal("0"), lot.reserved_kg - line.quantity_kg)
+                if lot.status == "sold_out" and lot.reserved_kg < lot.quantity_kg:
+                    lot.status = "published"
+    order.status = payload.status
+    order.updated_at = datetime.now(UTC)
+    db.add(AuditLog(organization_id=market.organization_id, actor_user_id=user.id, action=f"order.{payload.status}", resource_type="trade_order", resource_id=str(order.id)))
+    db.commit()
+    db.refresh(order)
+    return order
+
+@router.post("/orders/{order_id}/weigh-tickets", response_model=WeighTicketRead, status_code=status.HTTP_201_CREATED)
+def create_weigh_ticket(order_id: UUID, payload: WeighTicketCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    order = db.get(TradeOrder, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    market = _market(order.market_id, user, db, "orders.fulfill")
+    if order.status != "confirmed":
+        raise HTTPException(status_code=409, detail="Only confirmed orders can be weighed")
+    if payload.net_kg != payload.gross_kg - payload.tare_kg:
+        raise HTTPException(status_code=422, detail="Net weight must equal gross minus tare")
+    ticket = WeighTicket(market_id=market.id, order_id=order.id, ticket_number="WT-" + uuid4().hex[:10].upper(), vehicle_plate=payload.vehicle_plate.strip().upper(), gross_kg=payload.gross_kg, tare_kg=payload.tare_kg, net_kg=payload.net_kg, capture_method="manual", operator_user_id=user.id)
+    db.add(ticket)
+    db.add(AuditLog(organization_id=market.organization_id, actor_user_id=user.id, action="weigh_ticket.created", resource_type="weigh_ticket", resource_id=str(ticket.id)))
+    db.commit()
+    db.refresh(ticket)
+    return ticket
