@@ -112,6 +112,7 @@ class LotRead(BaseModel):
     harvest_date: date | None
     quantity_kg: Decimal
     reserved_kg: Decimal
+    fulfilled_kg: Decimal
     unit_price_irr: Decimal
     status: str
     created_at: datetime
@@ -124,6 +125,16 @@ class OrderCreate(BaseModel):
     buyer_organization_id: UUID
     items: list[OrderItemCreate] = Field(min_length=1, max_length=50)
 
+class OrderLineRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    produce_lot_id: UUID
+    seller_organization_id: UUID
+    product_name_snapshot: str
+    quantity_kg: Decimal
+    unit_price_irr: Decimal
+    line_total_irr: Decimal
+
 class OrderRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
@@ -134,6 +145,7 @@ class OrderRead(BaseModel):
     total_amount_irr: Decimal
     created_at: datetime
     updated_at: datetime
+    lines: list[OrderLineRead] = []
 
 class OrderStatusUpdate(BaseModel):
     status: str
