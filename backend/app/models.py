@@ -1,6 +1,7 @@
 import uuid
-from datetime import datetime
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, String, UniqueConstraint, func, text
+from datetime import date, datetime
+from decimal import Decimal
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
@@ -105,3 +106,80 @@ class AuditLog(Base):
     resource_type: Mapped[str] = mapped_column(String(100), nullable=False)
     resource_id: Mapped[str | None] = mapped_column(String(80))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class ProduceLot(Base):
+    __tablename__ = "produce_lots"
+    __table_args__ = (
+        CheckConstraint("quantity_kg > 0", name="ck_lot_quantity_positive"),
+        CheckConstraint("reserved_kg >= 0 and reserved_kg <= quantity_kg", name="ck_lot_reserved_range"),
+        CheckConstraint("unit_price_irr >= 0", name="ck_lot_price_nonnegative"),
+        CheckConstraint("status in ('draft','published','sold_out','withdrawn')", name="ck_lot_status"),
+        Index("ix_lots_market_status_created", "market_id", "status", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    market_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("markets.id", ondelete="RESTRICT"), nullable=False)
+    seller_organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    product_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    grade: Mapped[str | None] = mapped_column(String(40))
+    origin: Mapped[str | None] = mapped_column(String(120))
+    harvest_date: Mapped[date | None] = mapped_column(Date)
+    quantity_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    reserved_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False, default=Decimal("0"), server_default="0")
+    unit_price_irr: Mapped[Decimal] = mapped_column(Numeric(18, 0), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="published", server_default="published")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+class TradeOrder(Base):
+    __tablename__ = "trade_orders"
+    __table_args__ = (
+        UniqueConstraint("buyer_organization_id", "idempotency_key", name="uq_order_buyer_idempotency"),
+        CheckConstraint("status in ('pending','confirmed','cancelled','completed')", name="ck_order_status"),
+        CheckConstraint("total_amount_irr >= 0", name="ck_order_total_nonnegative"),
+        Index("ix_orders_market_status_created", "market_id", "status", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    market_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("markets.id", ondelete="RESTRICT"), nullable=False)
+    buyer_organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    order_number: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default="pending")
+    total_amount_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False, default=Decimal("0"), server_default="0")
+    idempotency_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+class TradeOrderLine(Base):
+    __tablename__ = "trade_order_lines"
+    __table_args__ = (
+        CheckConstraint("quantity_kg > 0", name="ck_order_line_quantity_positive"),
+        CheckConstraint("unit_price_irr >= 0 and line_total_irr >= 0", name="ck_order_line_amounts_nonnegative"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trade_orders.id", ondelete="CASCADE"), nullable=False)
+    produce_lot_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("produce_lots.id", ondelete="RESTRICT"), nullable=False)
+    seller_organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    product_name_snapshot: Mapped[str] = mapped_column(String(160), nullable=False)
+    quantity_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    unit_price_irr: Mapped[Decimal] = mapped_column(Numeric(18, 0), nullable=False)
+    line_total_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False)
+
+class WeighTicket(Base):
+    __tablename__ = "weigh_tickets"
+    __table_args__ = (
+        CheckConstraint("gross_kg > 0 and tare_kg >= 0 and net_kg > 0", name="ck_weigh_positive_weights"),
+        CheckConstraint("gross_kg - tare_kg = net_kg", name="ck_weigh_net_consistent"),
+        CheckConstraint("capture_method in ('manual','device')", name="ck_weigh_capture_method"),
+        Index("ix_weigh_tickets_market_captured", "market_id", "captured_at"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    market_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("markets.id", ondelete="RESTRICT"), nullable=False)
+    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trade_orders.id", ondelete="RESTRICT"), nullable=False)
+    ticket_number: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
+    vehicle_plate: Mapped[str] = mapped_column(String(24), nullable=False)
+    gross_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    tare_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    net_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    capture_method: Mapped[str] = mapped_column(String(20), nullable=False, default="manual", server_default="manual")
+    device_reference: Mapped[str | None] = mapped_column(String(120))
+    operator_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
