@@ -44,7 +44,7 @@ def test_finance_schema_and_immutability_triggers_exist():
 
 
 def test_finance_report_routes_are_registered():
-    paths = {route.path for route in app.routes}
+    paths = set(app.openapi()["paths"])
     prefix = "/api/v1/organizations/{organization_id}/finance/reports"
     assert f"{prefix}/dashboard" in paths
     assert f"{prefix}/trial-balance" in paths

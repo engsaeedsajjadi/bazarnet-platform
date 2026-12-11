@@ -12,7 +12,8 @@ This runbook prepares an isolated PostgreSQL/PostGIS environment for the Mashhad
 4. Apply migrations: `alembic upgrade head`.
 5. Verify the migration head: `alembic current` (expected: `0011_trade_settlements`).
 6. Run backend tests: `pytest -q`.
-7. Run frontend production build from `frontend`: `npm ci && npm run build`.
+7. Run PostgreSQL integration checks after migration: `pytest -q integration_tests`.
+8. Run frontend production build from `frontend`: `npm ci && npm run build`.
 
 ## Pilot deployment controls
 
