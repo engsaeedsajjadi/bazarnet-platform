@@ -22,7 +22,7 @@ def upgrade() -> None:
         sa.Column("updated_by_user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("users.id", ondelete="SET NULL")),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.UniqueConstraint("market_id", name="uq_market_commission_rule_market"),
-        sa.CheckConstraint("commission_basis_points >= 0 and commission_basis_points <= 10000", name="ck_commission_basis_points"),
+        sa.CheckConstraint("commission_basis_points >= 0 and commission_basis_points < 10000", name="ck_commission_basis_points"),
     )
     op.create_table(
         "trade_invoices",
@@ -36,6 +36,8 @@ def upgrade() -> None:
         sa.Column("commission_irr", sa.Numeric(20,0), nullable=False),
         sa.Column("net_payable_irr", sa.Numeric(20,0), nullable=False),
         sa.Column("paid_amount_irr", sa.Numeric(20,0), nullable=False, server_default="0"),
+        sa.Column("seller_paid_amount_irr", sa.Numeric(20,0), nullable=False, server_default="0"),
+        sa.Column("seller_reserved_amount_irr", sa.Numeric(20,0), nullable=False, server_default="0"),
         sa.Column("commission_basis_points", sa.Integer(), nullable=False),
         sa.Column("status", sa.String(20), nullable=False, server_default="unpaid"),
         sa.Column("journal_entry_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("journal_entries.id", ondelete="RESTRICT"), nullable=False),
@@ -45,6 +47,7 @@ def upgrade() -> None:
         sa.CheckConstraint("gross_amount_irr > 0 and commission_irr >= 0 and net_payable_irr >= 0", name="ck_invoice_amounts_nonnegative"),
         sa.CheckConstraint("gross_amount_irr = commission_irr + net_payable_irr", name="ck_invoice_amounts_balanced"),
         sa.CheckConstraint("paid_amount_irr >= 0 and paid_amount_irr <= gross_amount_irr", name="ck_invoice_paid_range"),
+        sa.CheckConstraint("seller_paid_amount_irr >= 0 and seller_reserved_amount_irr >= 0 and seller_paid_amount_irr + seller_reserved_amount_irr <= net_payable_irr", name="ck_invoice_seller_settlement_range"),
         sa.CheckConstraint("status in ('unpaid','partially_paid','paid')", name="ck_invoice_status"),
     )
     op.create_index("ix_trade_invoices_buyer_status", "trade_invoices", ["buyer_organization_id", "status"])

@@ -315,7 +315,6 @@ class MarketCommissionRule(Base):
     __table_args__ = (
         UniqueConstraint("market_id", name="uq_market_commission_rule_market"),
         CheckConstraint("commission_basis_points >= 0 and commission_basis_points <= 10000", name="ck_commission_basis_points"),
-        CheckConstraint("is_active in (true,false)", name="ck_commission_rule_active"),
     )
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     market_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("markets.id", ondelete="RESTRICT"), nullable=False)
@@ -333,6 +332,7 @@ class TradeInvoice(Base):
         CheckConstraint("gross_amount_irr > 0 and commission_irr >= 0 and net_payable_irr >= 0", name="ck_invoice_amounts_nonnegative"),
         CheckConstraint("gross_amount_irr = commission_irr + net_payable_irr", name="ck_invoice_amounts_balanced"),
         CheckConstraint("paid_amount_irr >= 0 and paid_amount_irr <= gross_amount_irr", name="ck_invoice_paid_range"),
+        CheckConstraint("seller_paid_amount_irr >= 0 and seller_reserved_amount_irr >= 0 and seller_paid_amount_irr + seller_reserved_amount_irr <= net_payable_irr", name="ck_invoice_seller_settlement_range"),
         CheckConstraint("status in ('unpaid','partially_paid','paid')", name="ck_invoice_status"),
         Index("ix_trade_invoices_buyer_status", "buyer_organization_id", "status"),
         Index("ix_trade_invoices_seller_status", "seller_organization_id", "status"),
@@ -347,6 +347,8 @@ class TradeInvoice(Base):
     commission_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False)
     net_payable_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False)
     paid_amount_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False, default=Decimal(0), server_default="0")
+    seller_paid_amount_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False, default=Decimal(0), server_default="0")
+    seller_reserved_amount_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False, default=Decimal(0), server_default="0")
     commission_basis_points: Mapped[int] = mapped_column(nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="unpaid", server_default="unpaid")
     journal_entry_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("journal_entries.id", ondelete="RESTRICT"), nullable=False)

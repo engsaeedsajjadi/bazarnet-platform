@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class CommissionRuleWrite(BaseModel):
-    commission_basis_points: int = Field(ge=0, le=10000)
+    commission_basis_points: int = Field(ge=0, le=9999)
     is_active: bool = True
 
 
@@ -30,6 +30,8 @@ class TradeInvoiceRead(BaseModel):
     commission_irr: Decimal
     net_payable_irr: Decimal
     paid_amount_irr: Decimal
+    seller_paid_amount_irr: Decimal
+    seller_reserved_amount_irr: Decimal
     commission_basis_points: int
     status: str
     journal_entry_id: UUID

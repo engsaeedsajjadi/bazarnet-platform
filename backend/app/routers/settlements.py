@@ -136,11 +136,14 @@ def issue_trade_invoices(order_id: UUID, user: User = Depends(get_current_user),
             commission_amount = (gross * Decimal(basis_points) / Decimal(10000)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
             net = gross - commission_amount
             invoice_key = f"trade-invoice:{order.id}:{seller_id}"
-            journal = _post_journal(db, market.organization_id, f"Trade invoice for order {order.order_number}", invoice_key, [
-                (ar, order.buyer_organization_id, gross, Decimal(0), "Buyer trade receivable"),
-                (ap, seller_id, Decimal(0), net, "Seller payable after commission"),
-                (commission, None, Decimal(0), commission_amount, "Market commission revenue"),
-            ], user)
+            if gross <= 0:
+                raise HTTPException(status_code=409, detail="A seller invoice requires a positive trade value")
+            journal_lines = [(ar, order.buyer_organization_id, gross, Decimal(0), "Buyer trade receivable")]
+            if net > 0:
+                journal_lines.append((ap, seller_id, Decimal(0), net, "Seller payable after commission"))
+            if commission_amount > 0:
+                journal_lines.append((commission, None, Decimal(0), commission_amount, "Market commission revenue"))
+            journal = _post_journal(db, market.organization_id, f"Trade invoice for order {order.order_number}", invoice_key, journal_lines, user)
             invoice = TradeInvoice(
                 market_id=market.id, order_id=order.id, buyer_organization_id=order.buyer_organization_id,
                 seller_organization_id=seller_id, invoice_number="INV-" + uuid4().hex[:12].upper(),
@@ -178,11 +181,11 @@ def create_settlement(organization_id: UUID, payload: SettlementCreate, user: Us
     invoices = list(db.scalars(select(TradeInvoice).where(
         TradeInvoice.id.in_(payload.invoice_ids),
         TradeInvoice.seller_organization_id == seller.id,
-        TradeInvoice.status.in_({"unpaid", "partially_paid"}),
+        TradeInvoice.seller_paid_amount_irr + TradeInvoice.seller_reserved_amount_irr < TradeInvoice.net_payable_irr,
     ).with_for_update()).all())
     if len(invoices) != len(set(payload.invoice_ids)):
         raise HTTPException(status_code=409, detail="One or more invoices are unavailable or already settled")
-    amounts = [invoice.net_payable_irr - invoice.paid_amount_irr for invoice in invoices]
+    amounts = [invoice.net_payable_irr - invoice.seller_paid_amount_irr - invoice.seller_reserved_amount_irr for invoice in invoices]
     total = sum(amounts, Decimal(0))
     if total <= 0:
         raise HTTPException(status_code=409, detail="No outstanding seller payable amount")
@@ -193,6 +196,7 @@ def create_settlement(organization_id: UUID, payload: SettlementCreate, user: Us
     db.add(batch)
     db.flush()
     for invoice, amount in zip(invoices, amounts):
+        invoice.seller_reserved_amount_irr += amount
         db.add(SettlementLine(settlement_batch_id=batch.id, invoice_id=invoice.id, amount_irr=amount))
     db.add(AuditLog(organization_id=organization_id, actor_user_id=user.id, action="finance.settlement.created", resource_type="settlement_batch", resource_id=str(batch.id)))
     db.commit()
@@ -227,8 +231,8 @@ def pay_settlement(organization_id: UUID, batch_id: UUID, payload: PaymentCreate
     db.add(payment)
     for line in db.scalars(select(SettlementLine).where(SettlementLine.settlement_batch_id == batch.id)).all():
         invoice = db.scalar(select(TradeInvoice).where(TradeInvoice.id == line.invoice_id).with_for_update())
-        invoice.paid_amount_irr += line.amount_irr
-        invoice.status = "paid" if invoice.paid_amount_irr >= invoice.net_payable_irr else "partially_paid"
+        invoice.seller_reserved_amount_irr -= line.amount_irr
+        invoice.seller_paid_amount_irr += line.amount_irr
     db.add(AuditLog(organization_id=organization_id, actor_user_id=user.id, action="finance.settlement.paid", resource_type="settlement_batch", resource_id=str(batch.id)))
     try:
         db.commit()
