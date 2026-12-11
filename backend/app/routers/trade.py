@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy import select
@@ -72,7 +72,7 @@ def create_order(market_id: UUID, payload: OrderCreate, idempotency_key: str = H
             available = lot.quantity_kg - lot.reserved_kg - lot.fulfilled_kg
             if item.quantity_kg > available:
                 raise HTTPException(status_code=409, detail=f"Insufficient available quantity for lot {lot.id}")
-            line_total = item.quantity_kg * lot.unit_price_irr
+            line_total = (item.quantity_kg * lot.unit_price_irr).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
             lot.reserved_kg += item.quantity_kg
             if lot.reserved_kg + lot.fulfilled_kg >= lot.quantity_kg:
                 lot.status = "sold_out"
@@ -148,7 +148,7 @@ def update_order_status(order_id: UUID, payload: OrderStatusUpdate, user: User =
 
 @router.post("/orders/{order_id}/weigh-tickets", response_model=WeighTicketRead, status_code=status.HTTP_201_CREATED)
 def create_weigh_ticket(order_id: UUID, payload: WeighTicketCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    order = db.get(TradeOrder, order_id)
+    order = db.scalar(select(TradeOrder).where(TradeOrder.id == order_id).with_for_update())
     if order is None:
         raise HTTPException(status_code=404, detail="Order not found")
     market = _market(order.market_id, user, db, "orders.fulfill")
@@ -177,3 +177,12 @@ def list_weigh_tickets(order_id: UUID, user: User = Depends(get_current_user), d
         raise HTTPException(status_code=404, detail="Order not found")
     market = _market(order.market_id, user, db, "orders.read")
     return list(db.scalars(select(WeighTicket).where(WeighTicket.order_id == order.id, WeighTicket.market_id == market.id).order_by(WeighTicket.captured_at)).all())
+
+
+@router.get("/organizations/{organization_id}/orders", response_model=list[OrderRead])
+def list_buyer_orders(organization_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    require_permission(organization_id, user, db, "orders.read")
+    organization = db.get(Organization, organization_id)
+    if organization is None or organization.organization_type != "buyer":
+        raise HTTPException(status_code=404, detail="Buyer organization not found")
+    return list(db.scalars(select(TradeOrder).where(TradeOrder.buyer_organization_id == organization_id).order_by(TradeOrder.created_at.desc())).all())
