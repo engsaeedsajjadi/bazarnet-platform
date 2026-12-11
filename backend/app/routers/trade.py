@@ -27,15 +27,27 @@ def list_lots(market_id: UUID, organization_id: UUID, user: User = Depends(get_c
     market = db.get(Market, market_id)
     if market is None or not market.is_active:
         raise HTTPException(status_code=404, detail="Market not found")
+    catalog_org = db.get(Organization, organization_id)
+    if catalog_org is None or not catalog_org.is_active or catalog_org.organization_type not in {"buyer", "supplier", "stallholder"}:
+        raise HTTPException(status_code=404, detail="Active buyer or seller organization not found")
     require_permission(organization_id, user, db, "lots.read")
     return list(db.scalars(select(ProduceLot).where(ProduceLot.market_id == market_id, ProduceLot.status == "published").order_by(ProduceLot.created_at.desc())).all())
 
 @router.post("/markets/{market_id}/lots", response_model=LotRead, status_code=status.HTTP_201_CREATED)
 def create_lot(market_id: UUID, payload: LotCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    market = _market(market_id, user, db, "lots.write")
+    market = db.get(Market, market_id)
+    if market is None or not market.is_active:
+        raise HTTPException(status_code=404, detail="Market not found")
     seller = db.get(Organization, payload.seller_organization_id)
     if seller is None or not seller.is_active or seller.organization_type not in {"supplier", "stallholder"}:
         raise HTTPException(status_code=422, detail="Active supplier or stallholder organization is required")
+    try:
+        require_permission(market.organization_id, user, db, "lots.write")
+    except HTTPException as market_access_error:
+        try:
+            require_permission(seller.id, user, db, "lots.write")
+        except HTTPException:
+            raise market_access_error
     lot = ProduceLot(market_id=market.id, seller_organization_id=seller.id, product_name=payload.product_name.strip(), grade=payload.grade, origin=payload.origin, harvest_date=payload.harvest_date, quantity_kg=payload.quantity_kg, reserved_kg=Decimal(0), unit_price_irr=payload.unit_price_irr, status="published")
     db.add(lot)
     try:
