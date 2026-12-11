@@ -7,8 +7,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_permission
-from app.models import AuditLog, Market, MarketShipment, Organization, ProduceLot, TradeOrder, TradeOrderLine, User, WeighTicket
-from app.schemas import LotCreate, LotRead, OrderCreate, OrderRead, OrderStatusUpdate, ShipmentCreate, ShipmentRead, ShipmentStatusUpdate, WeighTicketCreate, WeighTicketRead
+from app.models import AuditLog, InventoryMovement, Market, MarketShipment, Organization, ProduceLot, TradeOrder, TradeOrderLine, User, WeighTicket
+from app.schemas import InventoryMovementRead, LotCreate, LotRead, OrderCreate, OrderRead, OrderStatusUpdate, ShipmentCreate, ShipmentRead, ShipmentStatusUpdate, WeighTicketCreate, WeighTicketRead
 
 router = APIRouter(tags=["produce, orders and weighing"])
 
@@ -40,6 +40,7 @@ def create_lot(market_id: UUID, payload: LotCreate, user: User = Depends(get_cur
     db.add(lot)
     try:
         db.flush()
+        db.add(InventoryMovement(market_id=market.id, produce_lot_id=lot.id, movement_type="inbound", quantity_kg=lot.quantity_kg, actor_user_id=user.id))
         db.add(AuditLog(organization_id=market.organization_id, actor_user_id=user.id, action="lot.published", resource_type="produce_lot", resource_id=str(lot.id)))
         db.commit()
         db.refresh(lot)
@@ -78,6 +79,7 @@ def create_order(market_id: UUID, payload: OrderCreate, idempotency_key: str = H
                 lot.status = "sold_out"
             total += line_total
             db.add(TradeOrderLine(order_id=order.id, produce_lot_id=lot.id, seller_organization_id=lot.seller_organization_id, product_name_snapshot=lot.product_name, quantity_kg=item.quantity_kg, unit_price_irr=lot.unit_price_irr, line_total_irr=line_total))
+            db.add(InventoryMovement(market_id=market.id, produce_lot_id=lot.id, order_id=order.id, movement_type="reserve", quantity_kg=item.quantity_kg, actor_user_id=user.id))
         order.total_amount_irr = total
         db.add(AuditLog(organization_id=db.get(Market, market_id).organization_id, actor_user_id=user.id, action="order.created", resource_type="trade_order", resource_id=str(order.id)))
         db.commit()
@@ -132,9 +134,15 @@ def update_order_status(order_id: UUID, payload: OrderStatusUpdate, user: User =
         for line in lines:
             lot = db.scalar(select(ProduceLot).where(ProduceLot.id == line.produce_lot_id).with_for_update())
             if lot:
-                lot.reserved_kg = max(Decimal("0"), lot.reserved_kg - line.quantity_kg)
+                if lot.reserved_kg < line.quantity_kg:
+                    raise HTTPException(status_code=409, detail="Inventory reservation invariant failed; manual reconciliation is required")
+                lot.reserved_kg -= line.quantity_kg
                 if payload.status == "completed":
                     lot.fulfilled_kg += line.quantity_kg
+                    movement_type = "fulfill"
+                else:
+                    movement_type = "release"
+                db.add(InventoryMovement(market_id=market.id, produce_lot_id=lot.id, order_id=order.id, movement_type=movement_type, quantity_kg=line.quantity_kg, actor_user_id=user.id))
                 if lot.status == "sold_out" and (lot.reserved_kg + lot.fulfilled_kg) < lot.quantity_kg:
                     lot.status = "published"
                 if (lot.reserved_kg + lot.fulfilled_kg) >= lot.quantity_kg:
@@ -265,3 +273,10 @@ def update_shipment_status(shipment_id: UUID, payload: ShipmentStatusUpdate, use
     db.commit()
     db.refresh(shipment)
     return shipment
+
+
+@router.get("/markets/{market_id}/inventory-movements", response_model=list[InventoryMovementRead])
+def list_inventory_movements(market_id: UUID, limit: int = 100, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    market = _market(market_id, user, db, "lots.read")
+    safe_limit = max(1, min(limit, 500))
+    return list(db.scalars(select(InventoryMovement).where(InventoryMovement.market_id == market.id).order_by(InventoryMovement.created_at.desc()).limit(safe_limit)).all())
