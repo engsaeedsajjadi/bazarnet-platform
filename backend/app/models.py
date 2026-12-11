@@ -173,10 +173,12 @@ class WeighTicket(Base):
         CheckConstraint("gross_kg - tare_kg = net_kg", name="ck_weigh_net_consistent"),
         CheckConstraint("capture_method in ('manual','device')", name="ck_weigh_capture_method"),
         Index("ix_weigh_tickets_market_captured", "market_id", "captured_at"),
+        Index("ix_weigh_tickets_shipment", "shipment_id"),
     )
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     market_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("markets.id", ondelete="RESTRICT"), nullable=False)
     order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trade_orders.id", ondelete="RESTRICT"), nullable=False)
+    shipment_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("market_shipments.id", ondelete="SET NULL"))
     ticket_number: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
     vehicle_plate: Mapped[str] = mapped_column(String(24), nullable=False)
     gross_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
