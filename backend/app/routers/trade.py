@@ -23,8 +23,11 @@ def _order_number() -> str:
     return "BN-" + datetime.now(UTC).strftime("%y%m%d") + "-" + uuid4().hex[:8].upper()
 
 @router.get("/markets/{market_id}/lots", response_model=list[LotRead])
-def list_lots(market_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    _market(market_id, user, db, "lots.read")
+def list_lots(market_id: UUID, organization_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    market = db.get(Market, market_id)
+    if market is None or not market.is_active:
+        raise HTTPException(status_code=404, detail="Market not found")
+    require_permission(organization_id, user, db, "lots.read")
     return list(db.scalars(select(ProduceLot).where(ProduceLot.market_id == market_id, ProduceLot.status == "published").order_by(ProduceLot.created_at.desc())).all())
 
 @router.post("/markets/{market_id}/lots", response_model=LotRead, status_code=status.HTTP_201_CREATED)
@@ -66,7 +69,7 @@ def create_order(market_id: UUID, payload: OrderCreate, idempotency_key: str = H
             lot = db.scalar(select(ProduceLot).where(ProduceLot.id == item.produce_lot_id, ProduceLot.market_id == market_id).with_for_update())
             if lot is None or lot.status != "published":
                 raise HTTPException(status_code=404, detail="A selected produce lot is unavailable")
-            available = lot.quantity_kg - lot.reserved_kg
+            available = lot.quantity_kg - lot.reserved_kg - lot.fulfilled_kg
             if item.quantity_kg > available:
                 raise HTTPException(status_code=409, detail=f"Insufficient available quantity for lot {lot.id}")
             line_total = item.quantity_kg * lot.unit_price_irr
@@ -120,14 +123,18 @@ def update_order_status(order_id: UUID, payload: OrderStatusUpdate, user: User =
         ticket = db.scalar(select(WeighTicket.id).where(WeighTicket.order_id == order.id))
         if ticket is None:
             raise HTTPException(status_code=409, detail="A weigh ticket is required before completing an order")
-    if payload.status == "cancelled":
+    if payload.status in {"cancelled", "completed"}:
         lines = db.scalars(select(TradeOrderLine).where(TradeOrderLine.order_id == order.id)).all()
         for line in lines:
             lot = db.scalar(select(ProduceLot).where(ProduceLot.id == line.produce_lot_id).with_for_update())
             if lot:
                 lot.reserved_kg = max(Decimal("0"), lot.reserved_kg - line.quantity_kg)
-                if lot.status == "sold_out" and lot.reserved_kg < lot.quantity_kg:
+                if payload.status == "completed":
+                    lot.fulfilled_kg += line.quantity_kg
+                if lot.status == "sold_out" and (lot.reserved_kg + lot.fulfilled_kg) < lot.quantity_kg:
                     lot.status = "published"
+                if (lot.reserved_kg + lot.fulfilled_kg) >= lot.quantity_kg:
+                    lot.status = "sold_out"
     order.status = payload.status
     order.updated_at = datetime.now(UTC)
     db.add(AuditLog(organization_id=market.organization_id, actor_user_id=user.id, action=f"order.{payload.status}", resource_type="trade_order", resource_id=str(order.id)))
