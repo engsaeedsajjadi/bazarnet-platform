@@ -33,3 +33,14 @@ Migrations are append-only. Do not edit an already-applied migration in a deploy
 ## Not yet production-complete
 
 No production payment rails, accounting ledger, order lifecycle, weighbridge hardware driver, plate-recognition event ingestion, Edge synchronization, lease renewal workflow, MFA, refresh-token rotation, or regulatory invoice integration is included. These require their own domain design, migration, adapter contracts, and acceptance tests.
+
+
+## Trade API setup
+
+Apply all migrations through `0006_lot_fulfillment` before using trade endpoints. The migration chain creates produce lots, buyer orders, order lines, manual weigh tickets, trade permissions, and a separate fulfilled-quantity counter.
+
+A buyer organization owner can list lots by passing its organization ID as a query parameter, create orders under its own organization, and inspect its order history. A market operator manages lot publication, order fulfillment, and weighing. Orders require an `Idempotency-Key` header of 8 to 100 characters.
+
+The order lifecycle is pending -> confirmed -> completed, with cancellation permitted before any weigh ticket is recorded. Inventory is reserved on order creation, released on cancellation, and moved to fulfilled quantity on completion. Completion requires the aggregate recorded net weight to equal the ordered quantity exactly at the stored 0.001 kg precision.
+
+Weigh tickets are currently manual-entry records. Hardware integration is not active.
