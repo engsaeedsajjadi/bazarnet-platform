@@ -22,3 +22,19 @@ Copy `.env.example` to `.env`, replace `JWT_SECRET_KEY` with a secure random val
 Tenant/resource authorization is server-side. Money and quantities use fixed-precision decimals. Posted financial journals are immutable. Edge synchronization is idempotent and auditable. Hardware integrations are isolated behind adapters. No device protocol or tax rule is assumed without vendor documentation or legal validation.
 
 License selection is pending; no license grant is implied.
+
+
+## Trade and weighing workflow
+
+The current development branch also contains the first trade workflow: publish produce lots, create buyer orders using an idempotency key, reserve inventory under row locks, confirm/cancel/complete orders, and record manual gross/tare/net weigh tickets. Order quantities and prices use PostgreSQL Numeric/Decimal. Run `docker compose exec api alembic upgrade head` after pulling the branch to apply migrations through revision `0006_lot_fulfillment`.
+
+Relevant endpoints:
+- `GET/POST /api/v1/markets/{market_id}/lots` (lot listing requires an organization_id query parameter)
+- `POST /api/v1/markets/{market_id}/orders` (requires `Idempotency-Key`)
+- `GET /api/v1/markets/{market_id}/orders`
+- `GET /api/v1/organizations/{organization_id}/orders`
+- `PATCH /api/v1/orders/{order_id}/status`
+- `POST /api/v1/orders/{order_id}/weigh-tickets`
+- `GET /api/v1/orders/{order_id}/weigh-tickets`
+
+This is not yet a financial settlement, tax invoice, payment gateway, or physical weighbridge driver.
