@@ -228,3 +228,82 @@ class InventoryMovement(Base):
     quantity_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
     actor_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class FinanceAccount(Base):
+    __tablename__ = "finance_accounts"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "code", name="uq_finance_accounts_org_code"),
+        CheckConstraint("account_type in ('asset','liability','equity','revenue','expense')", name="ck_finance_account_type"),
+        CheckConstraint("normal_balance in ('debit','credit')", name="ck_finance_account_normal_balance"),
+        Index("ix_finance_accounts_org_active", "organization_id", "is_active"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    code: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    account_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    normal_balance: Mapped[str] = mapped_column(String(10), nullable=False)
+    is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AccountingPeriod(Base):
+    __tablename__ = "accounting_periods"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "code", name="uq_accounting_period_org_code"),
+        CheckConstraint("ends_on >= starts_on", name="ck_accounting_period_dates"),
+        CheckConstraint("status in ('open','closed')", name="ck_accounting_period_status"),
+        Index("ix_accounting_period_org_dates", "organization_id", "starts_on", "ends_on"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    code: Mapped[str] = mapped_column(String(32), nullable=False)
+    starts_on: Mapped[date] = mapped_column(Date, nullable=False)
+    ends_on: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="open", server_default="open")
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class JournalEntry(Base):
+    __tablename__ = "journal_entries"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "entry_number", name="uq_journal_org_number"),
+        UniqueConstraint("organization_id", "idempotency_key", name="uq_journal_org_idempotency"),
+        CheckConstraint("status = 'posted'", name="ck_journal_entries_posted_only"),
+        CheckConstraint("currency = 'IRR'", name="ck_journal_entries_currency_irr"),
+        Index("ix_journal_entries_org_date", "organization_id", "accounting_date"),
+        Index("ix_journal_entries_period", "accounting_period_id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    accounting_period_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("accounting_periods.id", ondelete="RESTRICT"), nullable=False)
+    entry_number: Mapped[str] = mapped_column(String(40), nullable=False)
+    accounting_date: Mapped[date] = mapped_column(Date, nullable=False)
+    description: Mapped[str] = mapped_column(String(500), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="IRR", server_default="IRR")
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="posted", server_default="posted")
+    idempotency_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    reversal_of_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("journal_entries.id", ondelete="RESTRICT"), unique=True)
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    posted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    lines: Mapped[list["JournalLine"]] = relationship(back_populates="journal", cascade="all, delete-orphan", lazy="selectin")
+
+
+class JournalLine(Base):
+    __tablename__ = "journal_lines"
+    __table_args__ = (
+        CheckConstraint("debit_irr >= 0 and credit_irr >= 0", name="ck_journal_line_nonnegative"),
+        CheckConstraint("(debit_irr > 0 and credit_irr = 0) or (credit_irr > 0 and debit_irr = 0)", name="ck_journal_line_one_side"),
+        Index("ix_journal_lines_account", "account_id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    journal_entry_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("journal_entries.id", ondelete="RESTRICT"), nullable=False)
+    account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("finance_accounts.id", ondelete="RESTRICT"), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(255))
+    debit_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False, default=Decimal(0), server_default="0")
+    credit_irr: Mapped[Decimal] = mapped_column(Numeric(20, 0), nullable=False, default=Decimal(0), server_default="0")
+    journal: Mapped["JournalEntry"] = relationship(back_populates="lines")

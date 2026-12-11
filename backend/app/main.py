@@ -4,7 +4,7 @@ from redis import Redis
 from sqlalchemy import text
 from app.core.config import get_settings
 from app.core.database import engine
-from app.routers import auth, markets, stalls, trade
+from app.routers import auth, finance, markets, stalls, trade
 
 settings = get_settings()
 app = FastAPI(title=settings.app_name, version="0.2.0", description="Wholesale market operations platform", openapi_url=f"{settings.api_v1_prefix}/openapi.json")
@@ -19,6 +19,7 @@ app.include_router(auth.router, prefix=settings.api_v1_prefix)
 app.include_router(markets.router, prefix=settings.api_v1_prefix)
 app.include_router(stalls.router, prefix=settings.api_v1_prefix)
 app.include_router(trade.router, prefix=settings.api_v1_prefix)
+app.include_router(finance.router, prefix=settings.api_v1_prefix)
 
 @app.get("/health/live", tags=["health"])
 def liveness() -> dict[str, str]:
