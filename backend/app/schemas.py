@@ -145,7 +145,7 @@ class OrderRead(BaseModel):
     total_amount_irr: Decimal
     created_at: datetime
     updated_at: datetime
-    lines: list[OrderLineRead] = []
+    lines: list[OrderLineRead] = Field(default_factory=list)
 
 class OrderStatusUpdate(BaseModel):
     status: str
