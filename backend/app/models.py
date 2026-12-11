@@ -209,3 +209,22 @@ class MarketShipment(Base):
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class InventoryMovement(Base):
+    __tablename__ = "inventory_movements"
+    __table_args__ = (
+        CheckConstraint("movement_type in ('inbound','reserve','release','fulfill')", name="ck_inventory_movement_type"),
+        CheckConstraint("quantity_kg > 0", name="ck_inventory_movement_quantity_positive"),
+        Index("ix_inventory_movements_market_created", "market_id", "created_at"),
+        Index("ix_inventory_movements_lot_created", "produce_lot_id", "created_at"),
+        Index("ix_inventory_movements_order", "order_id"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    market_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("markets.id", ondelete="RESTRICT"), nullable=False)
+    produce_lot_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("produce_lots.id", ondelete="RESTRICT"), nullable=False)
+    order_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("trade_orders.id", ondelete="SET NULL"))
+    movement_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    quantity_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
