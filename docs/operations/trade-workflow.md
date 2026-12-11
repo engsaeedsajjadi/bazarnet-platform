@@ -6,7 +6,7 @@ This increment introduces produce lot publication, market order creation with st
 
 ## Seller supply
 
-A market operator can publish a lot on behalf of an active supplier or stallholder organization. Lots carry product, grade, origin, harvest date, quantity in kilograms, reserved quantity, and unit price in Iranian rial. Available quantity is calculated as total minus reserved. Inventory reservation is performed under a PostgreSQL row lock.
+A market operator can publish a lot on behalf of an active supplier or stallholder organization. An authenticated supplier or stallholder owner can also publish lots for their own organization, provided they have the required organization permission. Lots carry product, grade, origin, harvest date, quantity in kilograms, reserved quantity, and unit price in Iranian rial. Available quantity is calculated as total minus reserved. Inventory reservation is performed under a PostgreSQL row lock.
 
 ## Buyer orders
 
