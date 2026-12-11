@@ -1,0 +1,24 @@
+# BazarNet
+
+Enterprise platform for wholesale produce-market operations: market management, stallholders, farmers, wholesale buyers, drivers, finance teams, and connected devices.
+
+## Product baseline
+- Pilot: Mashhad, Iran; designed for national rollout.
+- Ownership: centralized platform; hybrid business model.
+- Deployment: hybrid cloud and on-premises edge nodes.
+- Integrations: open APIs, digital weighbridges, license-plate recognition, and receipt printers.
+- Architecture: modular monolith first; explicit boundaries for future extraction.
+
+## Repository
+- `backend/`: FastAPI application and database foundation.
+- `frontend/`: Next.js RTL management interface.
+- `docs/`: architecture and delivery roadmap.
+- `docker-compose.yml`: local PostgreSQL/PostGIS, Redis, API, and web services.
+
+## Local start
+Copy `.env.example` to `.env`, then run `docker compose up --build`. API health: `http://localhost:8000/health/live`; frontend: `http://localhost:3000`.
+
+## Engineering invariants
+Tenant/resource authorization is server-side. Money and quantities use fixed-precision decimals. Posted financial journals are immutable. Edge synchronization is idempotent and auditable. Hardware integrations are isolated behind adapters. No device protocol or tax rule is assumed without vendor documentation or legal validation.
+
+License selection is pending; no license grant is implied.
