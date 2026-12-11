@@ -21,7 +21,7 @@ def create_market(organization_id: UUID, payload: MarketCreate, user: User = Dep
     organization = db.get(Organization, organization_id)
     if organization is None or not organization.is_active:
         raise HTTPException(status_code=404, detail="Organization not found")
-    market = Market(organization_id=organization_id, name=payload.name, slug=payload.slug, city=payload.city, timezone=payload.timezone)
+    if organization.organization_type != "market_operator" and not user.is_platform_admin:\n        raise HTTPException(status_code=403, detail="Only market-operator organizations can create markets")\n    market = Market(organization_id=organization_id, name=payload.name, slug=payload.slug, city=payload.city, timezone=payload.timezone)
     db.add(market)
     try:
         db.flush()
