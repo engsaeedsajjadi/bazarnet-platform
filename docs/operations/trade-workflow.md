@@ -34,3 +34,14 @@ This is not yet a double-entry accounting ledger, payment gateway, tax invoice, 
 Lot quantities are split into original quantity, reserved quantity, and fulfilled quantity. Available stock is original minus reserved minus fulfilled. Cancellation releases reservations; completion transfers the order quantity from reserved to fulfilled. This prevents completed orders from becoming available for sale again.
 
 Money is stored in integer Iranian rials. A quantity multiplied by the per-kilogram price is rounded to the nearest rial using half-up rounding before being persisted.
+
+
+## Shipment lifecycle
+
+A market operator can schedule one or more shipments against a confirmed order and assign an active logistics organization, vehicle plate, optional driver details, and planned timestamp. Lifecycle transitions are planned -> loading -> in_transit -> delivered; planned/loading shipments may be cancelled. Dispatch and delivery timestamps are recorded by the API. Delivery confirmation requires at least one weigh ticket linked to that shipment.
+
+A weigh ticket may be linked to a shipment in loading or in_transit state. The vehicle plate must match the shipment record. Tickets remain associated with the parent order for aggregate weight reconciliation.
+
+## Inventory movement history
+
+Every lot publication, order reservation, cancellation release, and completed fulfillment creates an inventory movement record. Movement records are append-only at the API level and can be queried by market. The stock counters remain the current balance; movement rows provide an operational audit trail.
