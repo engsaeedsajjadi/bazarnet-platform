@@ -176,3 +176,36 @@ class WeighTicketRead(BaseModel):
     device_reference: str | None
     operator_user_id: UUID | None
     captured_at: datetime
+
+
+class ShipmentCreate(BaseModel):
+    logistics_organization_id: UUID
+    vehicle_plate: str = Field(min_length=4, max_length=24)
+    driver_name: str | None = Field(default=None, max_length=160)
+    driver_phone: str | None = Field(default=None, max_length=24)
+    planned_at: datetime
+
+class ShipmentStatusUpdate(BaseModel):
+    status: str
+
+    @model_validator(mode="after")
+    def validate_status(self):
+        if self.status not in {"loading", "in_transit", "delivered", "cancelled"}:
+            raise ValueError("Unsupported shipment transition")
+        return self
+
+class ShipmentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    order_id: UUID
+    logistics_organization_id: UUID
+    shipment_number: str
+    vehicle_plate: str
+    driver_name: str | None
+    driver_phone: str | None
+    status: str
+    planned_at: datetime
+    dispatched_at: datetime | None
+    delivered_at: datetime | None
+    created_by_user_id: UUID | None
+    created_at: datetime
