@@ -13,8 +13,8 @@ def test_journal_requires_balanced_positive_totals():
         accounting_date="2026-12-11",
         description="Initial cash deposit",
         lines=[
-            JournalLineCreate(account_id=uuid4(), debit_irr=Decimal("1000")),
-            JournalLineCreate(account_id=uuid4(), credit_irr=Decimal("1000")),
+            JournalLineCreate(account_id=uuid4(), debit_irr=Decimal(1000)),
+            JournalLineCreate(account_id=uuid4(), credit_irr=Decimal(1000)),
         ],
     )
     assert sum(line.debit_irr for line in payload.lines) == sum(line.credit_irr for line in payload.lines)
@@ -27,15 +27,15 @@ def test_journal_rejects_unbalanced_totals():
             accounting_date="2026-12-11",
             description="Unbalanced journal",
             lines=[
-                JournalLineCreate(account_id=uuid4(), debit_irr=Decimal("1000")),
-                JournalLineCreate(account_id=uuid4(), credit_irr=Decimal("999")),
+                JournalLineCreate(account_id=uuid4(), debit_irr=Decimal(1000)),
+                JournalLineCreate(account_id=uuid4(), credit_irr=Decimal(999)),
             ],
         )
 
 
 def test_journal_line_rejects_both_debit_and_credit():
     with pytest.raises(ValidationError):
-        JournalLineCreate(account_id=uuid4(), debit_irr=Decimal("100"), credit_irr=Decimal("100"))
+        JournalLineCreate(account_id=uuid4(), debit_irr=Decimal(100), credit_irr=Decimal(100))
 
 
 def test_account_normal_balance_must_match_account_type():

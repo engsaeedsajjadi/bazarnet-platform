@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -71,7 +71,7 @@ def close_period(organization_id: UUID, period_id: UUID, user: User = Depends(ge
     if period.status == "closed":
         return period
     period.status = "closed"
-    period.closed_at = datetime.now(timezone.utc)
+    period.closed_at = datetime.now(UTC)
     period.closed_by_user_id = user.id
     db.add(AuditLog(organization_id=organization_id, actor_user_id=user.id, action="finance.period.closed", resource_type="accounting_period", resource_id=str(period.id)))
     db.commit()

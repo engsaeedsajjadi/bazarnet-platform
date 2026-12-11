@@ -12,9 +12,9 @@ def test_commission_rate_is_bounded():
 
 
 def test_payment_requires_positive_integer_rials():
-    assert PaymentCreate(amount_irr=Decimal("1000"), method="bank_transfer", reference="TRX-123").amount_irr == 1000
+    assert PaymentCreate(amount_irr=Decimal(1000), method="bank_transfer", reference="TRX-123").amount_irr == 1000
     with pytest.raises(ValidationError):
-        PaymentCreate(amount_irr=Decimal("0"), method="bank_transfer", reference="TRX-123")
+        PaymentCreate(amount_irr=Decimal(0), method="bank_transfer", reference="TRX-123")
 
 
 def test_settlement_requires_at_least_one_invoice():
