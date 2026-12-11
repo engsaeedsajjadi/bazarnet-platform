@@ -36,7 +36,7 @@ def create_lot(market_id: UUID, payload: LotCreate, user: User = Depends(get_cur
     seller = db.get(Organization, payload.seller_organization_id)
     if seller is None or not seller.is_active or seller.organization_type not in {"supplier", "stallholder"}:
         raise HTTPException(status_code=422, detail="Active supplier or stallholder organization is required")
-    lot = ProduceLot(market_id=market.id, seller_organization_id=seller.id, product_name=payload.product_name.strip(), grade=payload.grade, origin=payload.origin, harvest_date=payload.harvest_date, quantity_kg=payload.quantity_kg, reserved_kg=Decimal("0"), unit_price_irr=payload.unit_price_irr, status="published")
+    lot = ProduceLot(market_id=market.id, seller_organization_id=seller.id, product_name=payload.product_name.strip(), grade=payload.grade, origin=payload.origin, harvest_date=payload.harvest_date, quantity_kg=payload.quantity_kg, reserved_kg=Decimal(0), unit_price_irr=payload.unit_price_irr, status="published")
     db.add(lot)
     try:
         db.flush()
@@ -61,8 +61,8 @@ def create_order(market_id: UUID, payload: OrderCreate, idempotency_key: str = H
     existing = db.scalar(select(TradeOrder).where(TradeOrder.buyer_organization_id == buyer.id, TradeOrder.idempotency_key == idempotency_key))
     if existing:
         return existing
-    order = TradeOrder(market_id=market_id, buyer_organization_id=buyer.id, order_number=_order_number(), status="pending", total_amount_irr=Decimal("0"), idempotency_key=idempotency_key)
-    total = Decimal("0")
+    order = TradeOrder(market_id=market_id, buyer_organization_id=buyer.id, order_number=_order_number(), status="pending", total_amount_irr=Decimal(0), idempotency_key=idempotency_key)
+    total = Decimal(0)
     try:
         db.add(order)
         db.flush()
@@ -73,7 +73,7 @@ def create_order(market_id: UUID, payload: OrderCreate, idempotency_key: str = H
             available = lot.quantity_kg - lot.reserved_kg - lot.fulfilled_kg
             if item.quantity_kg > available:
                 raise HTTPException(status_code=409, detail=f"Insufficient available quantity for lot {lot.id}")
-            line_total = (item.quantity_kg * lot.unit_price_irr).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+            line_total = (item.quantity_kg * lot.unit_price_irr).quantize(Decimal(1), rounding=ROUND_HALF_UP)
             lot.reserved_kg += item.quantity_kg
             if lot.reserved_kg + lot.fulfilled_kg >= lot.quantity_kg:
                 lot.status = "sold_out"
@@ -122,9 +122,9 @@ def update_order_status(order_id: UUID, payload: OrderStatusUpdate, user: User =
     if payload.status not in allowed[order.status]:
         raise HTTPException(status_code=409, detail=f"Transition from {order.status} to {payload.status} is not allowed")
     lines_for_validation = db.scalars(select(TradeOrderLine).where(TradeOrderLine.order_id == order.id)).all()
-    ordered_quantity = sum((line.quantity_kg for line in lines_for_validation), Decimal("0"))
+    ordered_quantity = sum((line.quantity_kg for line in lines_for_validation), Decimal(0))
     tickets_for_validation = db.scalars(select(WeighTicket).where(WeighTicket.order_id == order.id)).all()
-    weighed_quantity = sum((ticket.net_kg for ticket in tickets_for_validation), Decimal("0"))
+    weighed_quantity = sum((ticket.net_kg for ticket in tickets_for_validation), Decimal(0))
     if payload.status == "cancelled" and tickets_for_validation:
         raise HTTPException(status_code=409, detail="An order with recorded weigh tickets cannot be cancelled")
     if payload.status == "completed" and weighed_quantity != ordered_quantity:
@@ -165,9 +165,9 @@ def create_weigh_ticket(order_id: UUID, payload: WeighTicketCreate, user: User =
     if payload.net_kg != payload.gross_kg - payload.tare_kg:
         raise HTTPException(status_code=422, detail="Net weight must equal gross minus tare")
     order_lines = db.scalars(select(TradeOrderLine).where(TradeOrderLine.order_id == order.id)).all()
-    ordered_quantity = sum((line.quantity_kg for line in order_lines), Decimal("0"))
+    ordered_quantity = sum((line.quantity_kg for line in order_lines), Decimal(0))
     previous_tickets = db.scalars(select(WeighTicket.net_kg).where(WeighTicket.order_id == order.id)).all()
-    weighed_quantity = sum(previous_tickets, Decimal("0"))
+    weighed_quantity = sum(previous_tickets, Decimal(0))
     if payload.net_kg > ordered_quantity - weighed_quantity:
         raise HTTPException(status_code=409, detail="Recorded net weight would exceed the order quantity")
     shipment = None
