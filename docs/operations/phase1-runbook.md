@@ -44,3 +44,10 @@ A buyer organization owner can list lots by passing its organization ID as a que
 The order lifecycle is pending -> confirmed -> completed, with cancellation permitted before any weigh ticket is recorded. Inventory is reserved on order creation, released on cancellation, and moved to fulfilled quantity on completion. Completion requires the aggregate recorded net weight to equal the ordered quantity exactly at the stored 0.001 kg precision.
 
 Weigh tickets are currently manual-entry records. Hardware integration is not active.
+
+
+## Shipments and inventory movements
+
+The migration chain now continues through `0009_inventory_movements`. Confirmed orders can be split into one or more shipments assigned to an active logistics organization. Shipment statuses are planned, loading, in_transit, delivered, or cancelled. A shipment cannot be marked delivered without a linked weigh ticket.
+
+Inventory movement records are generated for inbound lot publication, reservation, release, and fulfillment. The market inventory movement endpoint returns the latest records, with a maximum page size of 500.
