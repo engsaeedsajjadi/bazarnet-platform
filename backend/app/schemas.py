@@ -87,3 +87,80 @@ class LeaseRead(BaseModel):
     starts_at: datetime
     ends_at: datetime | None
     status: str
+
+
+from decimal import Decimal
+from datetime import date
+
+class LotCreate(BaseModel):
+    seller_organization_id: UUID
+    product_name: str = Field(min_length=2, max_length=160)
+    grade: str | None = Field(default=None, max_length=40)
+    origin: str | None = Field(default=None, max_length=120)
+    harvest_date: date | None = None
+    quantity_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=3)
+    unit_price_irr: Decimal = Field(ge=0, max_digits=18, decimal_places=0)
+
+class LotRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    market_id: UUID
+    seller_organization_id: UUID
+    product_name: str
+    grade: str | None
+    origin: str | None
+    harvest_date: date | None
+    quantity_kg: Decimal
+    reserved_kg: Decimal
+    unit_price_irr: Decimal
+    status: str
+    created_at: datetime
+
+class OrderItemCreate(BaseModel):
+    produce_lot_id: UUID
+    quantity_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=3)
+
+class OrderCreate(BaseModel):
+    buyer_organization_id: UUID
+    items: list[OrderItemCreate] = Field(min_length=1, max_length=50)
+
+class OrderRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    market_id: UUID
+    buyer_organization_id: UUID
+    order_number: str
+    status: str
+    total_amount_irr: Decimal
+    created_at: datetime
+    updated_at: datetime
+
+class OrderStatusUpdate(BaseModel):
+    status: str
+
+    @model_validator(mode="after")
+    def validate_status(self):
+        if self.status not in {"confirmed", "cancelled", "completed"}:
+            raise ValueError("Unsupported order transition")
+        return self
+
+class WeighTicketCreate(BaseModel):
+    vehicle_plate: str = Field(min_length=4, max_length=24)
+    gross_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=3)
+    tare_kg: Decimal = Field(ge=0, max_digits=14, decimal_places=3)
+    net_kg: Decimal = Field(gt=0, max_digits=14, decimal_places=3)
+
+class WeighTicketRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    market_id: UUID
+    order_id: UUID
+    ticket_number: str
+    vehicle_plate: str
+    gross_kg: Decimal
+    tare_kg: Decimal
+    net_kg: Decimal
+    capture_method: str
+    device_reference: str | None
+    operator_user_id: UUID | None
+    captured_at: datetime
