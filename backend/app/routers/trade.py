@@ -119,10 +119,14 @@ def update_order_status(order_id: UUID, payload: OrderStatusUpdate, user: User =
     allowed = {"pending": {"confirmed","cancelled"}, "confirmed": {"completed","cancelled"}, "cancelled": set(), "completed": set()}
     if payload.status not in allowed[order.status]:
         raise HTTPException(status_code=409, detail=f"Transition from {order.status} to {payload.status} is not allowed")
-    if payload.status == "completed":
-        ticket = db.scalar(select(WeighTicket.id).where(WeighTicket.order_id == order.id))
-        if ticket is None:
-            raise HTTPException(status_code=409, detail="A weigh ticket is required before completing an order")
+    lines_for_validation = db.scalars(select(TradeOrderLine).where(TradeOrderLine.order_id == order.id)).all()
+    ordered_quantity = sum((line.quantity_kg for line in lines_for_validation), Decimal("0"))
+    tickets_for_validation = db.scalars(select(WeighTicket).where(WeighTicket.order_id == order.id)).all()
+    weighed_quantity = sum((ticket.net_kg for ticket in tickets_for_validation), Decimal("0"))
+    if payload.status == "cancelled" and tickets_for_validation:
+        raise HTTPException(status_code=409, detail="An order with recorded weigh tickets cannot be cancelled")
+    if payload.status == "completed" and weighed_quantity != ordered_quantity:
+        raise HTTPException(status_code=409, detail="Total net weight must equal the ordered quantity before completion")
     if payload.status in {"cancelled", "completed"}:
         lines = db.scalars(select(TradeOrderLine).where(TradeOrderLine.order_id == order.id)).all()
         for line in lines:
@@ -152,9 +156,24 @@ def create_weigh_ticket(order_id: UUID, payload: WeighTicketCreate, user: User =
         raise HTTPException(status_code=409, detail="Only confirmed orders can be weighed")
     if payload.net_kg != payload.gross_kg - payload.tare_kg:
         raise HTTPException(status_code=422, detail="Net weight must equal gross minus tare")
+    order_lines = db.scalars(select(TradeOrderLine).where(TradeOrderLine.order_id == order.id)).all()
+    ordered_quantity = sum((line.quantity_kg for line in order_lines), Decimal("0"))
+    previous_tickets = db.scalars(select(WeighTicket.net_kg).where(WeighTicket.order_id == order.id)).all()
+    weighed_quantity = sum(previous_tickets, Decimal("0"))
+    if payload.net_kg > ordered_quantity - weighed_quantity:
+        raise HTTPException(status_code=409, detail="Recorded net weight would exceed the order quantity")
     ticket = WeighTicket(market_id=market.id, order_id=order.id, ticket_number="WT-" + uuid4().hex[:10].upper(), vehicle_plate=payload.vehicle_plate.strip().upper(), gross_kg=payload.gross_kg, tare_kg=payload.tare_kg, net_kg=payload.net_kg, capture_method="manual", operator_user_id=user.id)
     db.add(ticket)
     db.add(AuditLog(organization_id=market.organization_id, actor_user_id=user.id, action="weigh_ticket.created", resource_type="weigh_ticket", resource_id=str(ticket.id)))
     db.commit()
     db.refresh(ticket)
     return ticket
+
+
+@router.get("/orders/{order_id}/weigh-tickets", response_model=list[WeighTicketRead])
+def list_weigh_tickets(order_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    order = db.get(TradeOrder, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    market = _market(order.market_id, user, db, "orders.read")
+    return list(db.scalars(select(WeighTicket).where(WeighTicket.order_id == order.id, WeighTicket.market_id == market.id).order_by(WeighTicket.captured_at)).all())
