@@ -20,6 +20,7 @@ def _access(oid,user,db):
 def _m(v): return Decimal(v or 0)
 def _day(c): return func.timezone("Asia/Tehran",c).cast(Date)
 def _jf(oid,a,b): return and_(JournalEntry.organization_id==oid,JournalEntry.status=="posted",JournalEntry.accounting_date.between(a,b))
+def _jclosing(oid,b): return and_(JournalEntry.organization_id==oid,JournalEntry.status=="posted",JournalEntry.accounting_date<=b)
 @router.get("/organizations/{organization_id}/finance/reports/dashboard")
 def dashboard(organization_id:UUID,start_date:date|None=None,end_date:date|None=None,user:User=Depends(get_current_user),db:Session=Depends(get_db)):
  _access(organization_id,user,db); a,b=_dates(start_date,end_date); mids=select(Market.id).where(Market.organization_id==organization_id)
@@ -36,7 +37,7 @@ def dashboard(organization_id:UUID,start_date:date|None=None,end_date:date|None=
 @router.get("/organizations/{organization_id}/finance/reports/trial-balance")
 def trial_balance(organization_id:UUID,start_date:date|None=None,end_date:date|None=None,user:User=Depends(get_current_user),db:Session=Depends(get_db)):
  _access(organization_id,user,db); a,b=_dates(start_date,end_date)
- ledger=select(JournalLine.account_id.label("account_id"),func.sum(JournalLine.debit_irr).label("debit"),func.sum(JournalLine.credit_irr).label("credit")).join(JournalEntry,JournalEntry.id==JournalLine.journal_entry_id).where(_jf(organization_id,a,b)).group_by(JournalLine.account_id).subquery(); rows=db.execute(select(FinanceAccount.id,FinanceAccount.code,FinanceAccount.name,FinanceAccount.account_type,func.coalesce(ledger.c.debit,0),func.coalesce(ledger.c.credit,0)).outerjoin(ledger,ledger.c.account_id==FinanceAccount.id).where(FinanceAccount.organization_id==organization_id,FinanceAccount.is_active.is_(True)).order_by(FinanceAccount.code)).all()
+ ledger=select(JournalLine.account_id.label("account_id"),func.sum(JournalLine.debit_irr).label("debit"),func.sum(JournalLine.credit_irr).label("credit")).join(JournalEntry,JournalEntry.id==JournalLine.journal_entry_id).where(_jclosing(organization_id,b)).group_by(JournalLine.account_id).subquery(); rows=db.execute(select(FinanceAccount.id,FinanceAccount.code,FinanceAccount.name,FinanceAccount.account_type,func.coalesce(ledger.c.debit,0),func.coalesce(ledger.c.credit,0)).outerjoin(ledger,ledger.c.account_id==FinanceAccount.id).where(FinanceAccount.organization_id==organization_id,FinanceAccount.is_active.is_(True)).order_by(FinanceAccount.code)).all()
  items=[]; td=Decimal(0); tc=Decimal(0)
  for aid,code,name,typ,d,c in rows:
   d=_m(d); c=_m(c); td+=d; tc+=c; z=d-c
