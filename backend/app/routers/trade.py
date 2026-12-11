@@ -74,7 +74,7 @@ def create_order(market_id: UUID, payload: OrderCreate, idempotency_key: str = H
                 raise HTTPException(status_code=409, detail=f"Insufficient available quantity for lot {lot.id}")
             line_total = item.quantity_kg * lot.unit_price_irr
             lot.reserved_kg += item.quantity_kg
-            if lot.reserved_kg == lot.quantity_kg:
+            if lot.reserved_kg + lot.fulfilled_kg >= lot.quantity_kg:
                 lot.status = "sold_out"
             total += line_total
             db.add(TradeOrderLine(order_id=order.id, produce_lot_id=lot.id, seller_organization_id=lot.seller_organization_id, product_name_snapshot=lot.product_name, quantity_kg=item.quantity_kg, unit_price_irr=lot.unit_price_irr, line_total_irr=line_total))
