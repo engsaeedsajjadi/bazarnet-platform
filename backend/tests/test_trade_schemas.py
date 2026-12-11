@@ -11,7 +11,7 @@ def test_lot_schema_preserves_decimal_precision():
         unit_price_irr="420000",
     )
     assert payload.quantity_kg == Decimal("1250.375")
-    assert payload.unit_price_irr == Decimal("420000")
+    assert payload.unit_price_irr == Decimal(420000)
 
 def test_order_requires_at_least_one_lot_line():
     with pytest.raises(ValidationError):
