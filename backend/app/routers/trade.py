@@ -172,7 +172,7 @@ def create_weigh_ticket(order_id: UUID, payload: WeighTicketCreate, user: User =
         raise HTTPException(status_code=409, detail="Recorded net weight would exceed the order quantity")
     shipment = None
     if payload.shipment_id:
-        shipment = db.get(MarketShipment, payload.shipment_id)
+        shipment = db.scalar(select(MarketShipment).where(MarketShipment.id == payload.shipment_id).with_for_update())
         if shipment is None or shipment.order_id != order.id or shipment.status not in {"loading", "in_transit"}:
             raise HTTPException(status_code=422, detail="Shipment must belong to this order and be loading or in transit")
         if shipment.vehicle_plate != payload.vehicle_plate.strip().upper():
