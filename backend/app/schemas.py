@@ -211,3 +211,15 @@ class ShipmentRead(BaseModel):
     delivered_at: datetime | None
     created_by_user_id: UUID | None
     created_at: datetime
+
+
+class InventoryMovementRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    market_id: UUID
+    produce_lot_id: UUID
+    order_id: UUID | None
+    movement_type: str
+    quantity_kg: Decimal
+    actor_user_id: UUID | None
+    created_at: datetime
