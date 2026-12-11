@@ -187,6 +187,12 @@ class ShipmentCreate(BaseModel):
     driver_phone: str | None = Field(default=None, max_length=24)
     planned_at: datetime
 
+    @model_validator(mode="after")
+    def planned_at_must_be_timezone_aware(self):
+        if self.planned_at.tzinfo is None or self.planned_at.utcoffset() is None:
+            raise ValueError("planned_at must include a timezone offset")
+        return self
+
 class ShipmentStatusUpdate(BaseModel):
     status: str
 
