@@ -27,3 +27,10 @@ The first increment supports manual gross/tare/net recording by an authorized ma
 ## Explicit exclusions
 
 This is not yet a double-entry accounting ledger, payment gateway, tax invoice, seller payout, freight dispatch, or hardware adapter. Those must be separate modules with reconciliation, audit, idempotency, and device certification.
+
+
+## Quantity accounting
+
+Lot quantities are split into original quantity, reserved quantity, and fulfilled quantity. Available stock is original minus reserved minus fulfilled. Cancellation releases reservations; completion transfers the order quantity from reserved to fulfilled. This prevents completed orders from becoming available for sale again.
+
+Money is stored in integer Iranian rials. A quantity multiplied by the per-kilogram price is rounded to the nearest rial using half-up rounding before being persisted.
