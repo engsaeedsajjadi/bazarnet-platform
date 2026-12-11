@@ -112,7 +112,7 @@ class ProduceLot(Base):
     __tablename__ = "produce_lots"
     __table_args__ = (
         CheckConstraint("quantity_kg > 0", name="ck_lot_quantity_positive"),
-        CheckConstraint("reserved_kg >= 0 and reserved_kg <= quantity_kg", name="ck_lot_reserved_range"),
+        CheckConstraint("reserved_kg >= 0 and fulfilled_kg >= 0 and reserved_kg + fulfilled_kg <= quantity_kg", name="ck_lot_allocated_range"),
         CheckConstraint("unit_price_irr >= 0", name="ck_lot_price_nonnegative"),
         CheckConstraint("status in ('draft','published','sold_out','withdrawn')", name="ck_lot_status"),
         Index("ix_lots_market_status_created", "market_id", "status", "created_at"),
@@ -126,6 +126,7 @@ class ProduceLot(Base):
     harvest_date: Mapped[date | None] = mapped_column(Date)
     quantity_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False)
     reserved_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False, default=Decimal("0"), server_default="0")
+    fulfilled_kg: Mapped[Decimal] = mapped_column(Numeric(14, 3), nullable=False, default=Decimal("0"), server_default="0")
     unit_price_irr: Mapped[Decimal] = mapped_column(Numeric(18, 0), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="published", server_default="published")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
