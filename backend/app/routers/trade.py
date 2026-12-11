@@ -47,10 +47,13 @@ def create_lot(market_id: UUID, payload: LotCreate, user: User = Depends(get_cur
 
 @router.post("/markets/{market_id}/orders", response_model=OrderRead, status_code=status.HTTP_201_CREATED)
 def create_order(market_id: UUID, payload: OrderCreate, idempotency_key: str = Header(min_length=8, max_length=100, alias="Idempotency-Key"), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    _market(market_id, user, db, "orders.write")
+    market = db.get(Market, market_id)
+    if market is None or not market.is_active:
+        raise HTTPException(status_code=404, detail="Market not found")
     buyer = db.get(Organization, payload.buyer_organization_id)
     if buyer is None or not buyer.is_active or buyer.organization_type != "buyer":
         raise HTTPException(status_code=422, detail="Active buyer organization is required")
+    require_permission(buyer.id, user, db, "orders.write")
     existing = db.scalar(select(TradeOrder).where(TradeOrder.buyer_organization_id == buyer.id, TradeOrder.idempotency_key == idempotency_key))
     if existing:
         return existing
@@ -97,7 +100,19 @@ def update_order_status(order_id: UUID, payload: OrderStatusUpdate, user: User =
     order = db.scalar(select(TradeOrder).where(TradeOrder.id == order_id).with_for_update())
     if order is None:
         raise HTTPException(status_code=404, detail="Order not found")
-    market = _market(order.market_id, user, db, "orders.fulfill" if payload.status in {"confirmed","completed"} else "orders.write")
+    market = db.get(Market, order.market_id)
+    if market is None or not market.is_active:
+        raise HTTPException(status_code=404, detail="Market not found")
+    if payload.status == "cancelled" and order.status in {"pending", "confirmed"}:
+        try:
+            require_permission(order.buyer_organization_id, user, db, "orders.write")
+        except HTTPException as buyer_access_error:
+            try:
+                require_permission(market.organization_id, user, db, "orders.fulfill")
+            except HTTPException:
+                raise buyer_access_error
+    else:
+        require_permission(market.organization_id, user, db, "orders.fulfill")
     allowed = {"pending": {"confirmed","cancelled"}, "confirmed": {"completed","cancelled"}, "cancelled": set(), "completed": set()}
     if payload.status not in allowed[order.status]:
         raise HTTPException(status_code=409, detail=f"Transition from {order.status} to {payload.status} is not allowed")
