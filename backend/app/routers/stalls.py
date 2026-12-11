@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -57,7 +57,7 @@ def create_lease(stall_id: UUID, payload: LeaseCreate, user: User = Depends(get_
         raise HTTPException(status_code=422, detail="An active stallholder organization is required")
     if payload.ends_at and payload.ends_at <= payload.starts_at:
         raise HTTPException(status_code=422, detail="Lease end must be later than lease start")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     lease_status = "active" if payload.starts_at <= now and (payload.ends_at is None or payload.ends_at > now) else "scheduled"
     lease = StallLease(stall_id=stall.id, organization_id=tenant.id, starts_at=payload.starts_at, ends_at=payload.ends_at, status=lease_status)
     try:
