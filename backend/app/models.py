@@ -186,3 +186,24 @@ class WeighTicket(Base):
     device_reference: Mapped[str | None] = mapped_column(String(120))
     operator_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class MarketShipment(Base):
+    __tablename__ = "market_shipments"
+    __table_args__ = (
+        CheckConstraint("status in ('planned','loading','in_transit','delivered','cancelled')", name="ck_shipment_status"),
+        Index("ix_shipments_order_status", "order_id", "status"),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trade_orders.id", ondelete="RESTRICT"), nullable=False)
+    logistics_organization_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    shipment_number: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
+    vehicle_plate: Mapped[str] = mapped_column(String(24), nullable=False)
+    driver_name: Mapped[str | None] = mapped_column(String(160))
+    driver_phone: Mapped[str | None] = mapped_column(String(24))
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="planned", server_default="planned")
+    planned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
