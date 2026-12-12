@@ -178,11 +178,17 @@ def create_settlement(organization_id: UUID, payload: SettlementCreate, user: Us
     seller = db.get(Organization, payload.seller_organization_id)
     if seller is None or seller.organization_type not in {"supplier", "stallholder"}:
         raise HTTPException(status_code=422, detail="Seller organization is invalid")
-    invoices = list(db.scalars(select(TradeInvoice).where(
-        TradeInvoice.id.in_(payload.invoice_ids),
-        TradeInvoice.seller_organization_id == seller.id,
-        TradeInvoice.seller_paid_amount_irr + TradeInvoice.seller_reserved_amount_irr < TradeInvoice.net_payable_irr,
-    ).with_for_update()).all())
+    invoices = list(db.scalars(
+        select(TradeInvoice)
+        .join(Market, Market.id == TradeInvoice.market_id)
+        .where(
+            Market.organization_id == organization_id,
+            TradeInvoice.id.in_(payload.invoice_ids),
+            TradeInvoice.seller_organization_id == seller.id,
+            TradeInvoice.seller_paid_amount_irr + TradeInvoice.seller_reserved_amount_irr < TradeInvoice.net_payable_irr,
+        )
+        .with_for_update()
+    ).all())
     if len(invoices) != len(set(payload.invoice_ids)):
         raise HTTPException(status_code=409, detail="One or more invoices are unavailable or already settled")
     amounts = [invoice.net_payable_irr - invoice.seller_paid_amount_irr - invoice.seller_reserved_amount_irr for invoice in invoices]
@@ -215,6 +221,34 @@ def pay_settlement(organization_id: UUID, batch_id: UUID, payload: PaymentCreate
         raise HTTPException(status_code=404, detail="Settlement batch not found")
     if batch.status != "pending" or payload.amount_irr != batch.total_amount_irr:
         raise HTTPException(status_code=409, detail="Payment must exactly match a pending settlement batch")
+    settlement_lines = list(db.scalars(
+        select(SettlementLine)
+        .where(SettlementLine.settlement_batch_id == batch.id)
+        .order_by(SettlementLine.id)
+    ).all())
+    if not settlement_lines or sum((line.amount_irr for line in settlement_lines), Decimal(0)) != batch.total_amount_irr:
+        raise HTTPException(status_code=409, detail="Settlement lines do not reconcile to the batch total")
+
+    invoices_by_line = []
+    for line in settlement_lines:
+        invoice = db.scalar(
+            select(TradeInvoice)
+            .join(Market, Market.id == TradeInvoice.market_id)
+            .where(
+                TradeInvoice.id == line.invoice_id,
+                Market.organization_id == organization_id,
+            )
+            .with_for_update()
+        )
+        if (
+            invoice is None
+            or invoice.seller_organization_id != batch.seller_organization_id
+            or invoice.seller_reserved_amount_irr < line.amount_irr
+            or line.amount_irr <= 0
+        ):
+            raise HTTPException(status_code=409, detail="Settlement contains an invoice outside this operator or invalid reserved amount")
+        invoices_by_line.append((line, invoice))
+
     cash = _account(db, organization_id, "1100")
     payable = _account(db, organization_id, "2100")
     journal = _post_journal(db, organization_id, f"Settlement payment {batch.batch_number}", f"settlement-payment:{idempotency_key}", [
@@ -229,8 +263,7 @@ def pay_settlement(organization_id: UUID, batch_id: UUID, payload: PaymentCreate
     )
     batch.status = "paid"
     db.add(payment)
-    for line in db.scalars(select(SettlementLine).where(SettlementLine.settlement_batch_id == batch.id)).all():
-        invoice = db.scalar(select(TradeInvoice).where(TradeInvoice.id == line.invoice_id).with_for_update())
+    for line, invoice in invoices_by_line:
         invoice.seller_reserved_amount_irr -= line.amount_irr
         invoice.seller_paid_amount_irr += line.amount_irr
     db.add(AuditLog(organization_id=organization_id, actor_user_id=user.id, action="finance.settlement.paid", resource_type="settlement_batch", resource_id=str(batch.id)))
