@@ -139,3 +139,28 @@ Go-live also requires: backup restore evidence, migration rehearsal, opening-bal
 ## 7. Immediate next engineering increment
 
 Start with **P0.1: tenant/resource authorization audit and tests**, then **P0.2: audit coverage**, and in parallel prepare hardware-neutral interface contracts for the weighbridge, printer and edge agent. Actual device adapters must wait for confirmed vendor models, protocols/SDKs and connection details. This sequence reduces the risk of adding hardware workflows on top of incomplete access-control and audit foundations.
+
+
+## 8. P0.1 security audit — implemented changes
+
+The following targeted authorization fixes were committed after the baseline assessment:
+
+- Organization membership checks now require the organization to be active. Platform administrators also cannot use an inactive or nonexistent organization as a resource scope.
+- Permission resolution now joins the role record and requires `roles.organization_id` to equal the requested organization. A membership-role link to a role owned by another tenant no longer grants that role's permissions in this tenant.
+- Direct stallholder lot publication now requires both the stallholder's `lots.write` permission and a current active lease on a stall belonging to the target market. A stallholder cannot use its own organization permission to publish into an unrelated market.
+- Direct supplier publication is intentionally not accepted until a supplier-to-market affiliation model exists. Market operators can still publish lots on behalf of suppliers through their market-level `lots.write` permission. This is a temporary, explicit restriction rather than an implicit cross-market trust assumption.
+- Seller settlement creation now selects only invoices belonging to markets owned by the requested market operator.
+- Settlement payment revalidates every settlement line against an invoice in that same operator's markets, checks seller ownership and reserved amount, and verifies that settlement-line totals equal the batch total before posting the payment journal.
+
+### P0.1 test coverage added
+
+- Active organization membership and tenant-owned role constraints are asserted in authorization-query tests.
+- Platform-administrator access is tested against inactive/nonexistent organization scope.
+- Settlement invoice query scoping is tested for both list selection and invoice-ID lookup.
+
+### P0.1 remaining verification
+
+- The changes are committed on `feat/foundation-phase0`; they have not been merged into `main`.
+- GitHub Actions for the latest commit must complete successfully before marking CI verification as passed.
+- PostgreSQL-backed endpoint tests with two distinct market operators, sellers and invoices are still required. Query-shape tests do not replace adversarial end-to-end authorization tests.
+- A supplier-to-market affiliation entity and management workflow remain open requirements.
