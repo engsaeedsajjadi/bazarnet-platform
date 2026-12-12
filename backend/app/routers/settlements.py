@@ -33,6 +33,15 @@ def _market_access(market_id: UUID, user: User, db: Session):
     return market
 
 
+def _operator_invoice_query(organization_id: UUID, invoice_id: UUID | None = None):
+    query = select(TradeInvoice).join(Market, Market.id == TradeInvoice.market_id).where(
+        Market.organization_id == organization_id,
+    )
+    if invoice_id is not None:
+        query = query.where(TradeInvoice.id == invoice_id)
+    return query
+
+
 def _account(db: Session, organization_id: UUID, code: str):
     account = db.scalar(select(FinanceAccount).where(
         FinanceAccount.organization_id == organization_id,
@@ -176,13 +185,11 @@ def create_settlement(organization_id: UUID, payload: SettlementCreate, user: Us
     if operator is None or operator.organization_type != "market_operator":
         raise HTTPException(status_code=422, detail="Settlement batches must belong to a market operator")
     seller = db.get(Organization, payload.seller_organization_id)
-    if seller is None or seller.organization_type not in {"supplier", "stallholder"}:
+    if seller is None or not seller.is_active or seller.organization_type not in {"supplier", "stallholder"}:
         raise HTTPException(status_code=422, detail="Seller organization is invalid")
     invoices = list(db.scalars(
-        select(TradeInvoice)
-        .join(Market, Market.id == TradeInvoice.market_id)
+        _operator_invoice_query(organization_id)
         .where(
-            Market.organization_id == organization_id,
             TradeInvoice.id.in_(payload.invoice_ids),
             TradeInvoice.seller_organization_id == seller.id,
             TradeInvoice.seller_paid_amount_irr + TradeInvoice.seller_reserved_amount_irr < TradeInvoice.net_payable_irr,
@@ -232,13 +239,7 @@ def pay_settlement(organization_id: UUID, batch_id: UUID, payload: PaymentCreate
     invoices_by_line = []
     for line in settlement_lines:
         invoice = db.scalar(
-            select(TradeInvoice)
-            .join(Market, Market.id == TradeInvoice.market_id)
-            .where(
-                TradeInvoice.id == line.invoice_id,
-                Market.organization_id == organization_id,
-            )
-            .with_for_update()
+            _operator_invoice_query(organization_id, line.invoice_id).with_for_update()
         )
         if (
             invoice is None
