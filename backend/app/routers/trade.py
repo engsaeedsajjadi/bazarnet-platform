@@ -2,12 +2,12 @@ from datetime import UTC, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, Header, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_permission
-from app.models import AuditLog, InventoryMovement, Market, MarketShipment, Organization, ProduceLot, TradeOrder, TradeOrderLine, User, WeighTicket
+from app.models import AuditLog, InventoryMovement, Market, MarketShipment, Organization, ProduceLot, Stall, StallLease, TradeOrder, TradeOrderLine, User, WeighTicket
 from app.schemas import InventoryMovementRead, LotCreate, LotRead, OrderCreate, OrderRead, OrderStatusUpdate, ShipmentCreate, ShipmentRead, ShipmentStatusUpdate, WeighTicketCreate, WeighTicketRead
 
 router = APIRouter(tags=["produce, orders and weighing"])
@@ -44,9 +44,26 @@ def create_lot(market_id: UUID, payload: LotCreate, user: User = Depends(get_cur
     try:
         require_permission(market.organization_id, user, db, "lots.write")
     except HTTPException as market_access_error:
-        try:
-            require_permission(seller.id, user, db, "lots.write")
-        except HTTPException:
+        # A stallholder may publish directly only when it has a current lease
+        # inside this market. Supplier-market affiliation is not modelled yet,
+        # so suppliers must be onboarded/published by the market operator.
+        if seller.organization_type != "stallholder":
+            raise market_access_error
+        require_permission(seller.id, user, db, "lots.write")
+        now = datetime.now(UTC)
+        active_lease_id = db.scalar(
+            select(StallLease.id)
+            .join(Stall, Stall.id == StallLease.stall_id)
+            .where(
+                Stall.market_id == market.id,
+                StallLease.organization_id == seller.id,
+                StallLease.status == "active",
+                StallLease.starts_at <= now,
+                or_(StallLease.ends_at.is_(None), StallLease.ends_at > now),
+            )
+            .limit(1)
+        )
+        if active_lease_id is None:
             raise market_access_error
     lot = ProduceLot(market_id=market.id, seller_organization_id=seller.id, product_name=payload.product_name.strip(), grade=payload.grade, origin=payload.origin, harvest_date=payload.harvest_date, quantity_kg=payload.quantity_kg, reserved_kg=Decimal(0), unit_price_irr=payload.unit_price_irr, status="published")
     db.add(lot)
