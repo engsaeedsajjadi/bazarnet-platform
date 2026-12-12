@@ -17,6 +17,8 @@ def _dates(a:date|None,b:date|None):
 def _access(oid,user,db):
  if db.get(Organization,oid) is None: raise HTTPException(404,"Organization not found")
  require_permission(oid,user,db,"finance.journals.read")
+def _require_counterparty_activity(invoices,payments):
+ if not invoices and not payments: raise HTTPException(404,"Counterparty not found")
 def _m(v): return Decimal(v or 0)
 def _day(c): return func.timezone("Asia/Tehran",c).cast(Date)
 def _jf(oid,a,b): return and_(JournalEntry.organization_id==oid,JournalEntry.status=="posted",JournalEntry.accounting_date.between(a,b))
@@ -67,11 +69,13 @@ def settlements_report(organization_id:UUID,start_date:date|None=None,end_date:d
  return {"start_date":a,"end_date":b,"items":[{"id":s.id,"batch_number":s.batch_number,"seller_organization_id":s.seller_organization_id,"seller_name":n,"total_amount_irr":_m(s.total_amount_irr),"status":s.status,"created_at":s.created_at} for s,n in rows]}
 @router.get("/organizations/{organization_id}/finance/reports/counterparties/{counterparty_id}/statement")
 def statement(organization_id:UUID,counterparty_id:UUID,role:Literal["buyer","seller"]=Query(...),start_date:date|None=None,end_date:date|None=None,user:User=Depends(get_current_user),db:Session=Depends(get_db)):
- _access(organization_id,user,db); cp=db.get(Organization,counterparty_id)
- if cp is None: raise HTTPException(404,"Counterparty not found")
+ _access(organization_id,user,db)
  a,b=_dates(start_date,end_date); col=TradeInvoice.buyer_organization_id if role=="buyer" else TradeInvoice.seller_organization_id; amount=TradeInvoice.gross_amount_irr if role=="buyer" else TradeInvoice.net_payable_irr; direction="inbound" if role=="buyer" else "outbound"
  inv=db.scalars(select(TradeInvoice).join(Market,Market.id==TradeInvoice.market_id).where(Market.organization_id==organization_id,col==counterparty_id)).all()
  pay=db.scalars(select(FinancePayment).where(FinancePayment.organization_id==organization_id,FinancePayment.counterparty_organization_id==counterparty_id,FinancePayment.direction==direction,FinancePayment.status=="confirmed")).all()
+ _require_counterparty_activity(inv,pay)
+ cp=db.get(Organization,counterparty_id)
+ if cp is None: raise HTTPException(404,"Counterparty not found")
  opening=sum((_m(getattr(i,amount.key)) for i in inv if i.issued_at.astimezone(TZ).date()<a),Decimal(0))-sum((_m(p.amount_irr) for p in pay if p.created_at.astimezone(TZ).date()<a),Decimal(0))
  ev=[]
  for i in inv:
