@@ -22,6 +22,36 @@ def _market(market_id: UUID, user: User, db: Session, permission: str) -> Market
 def _order_number() -> str:
     return "BN-" + datetime.now(UTC).strftime("%y%m%d") + "-" + uuid4().hex[:8].upper()
 
+def _existing_order(
+    db: Session,
+    buyer_organization_id: UUID,
+    market_id: UUID,
+    idempotency_key: str,
+    items,
+):
+    existing = db.scalar(
+        select(TradeOrder).where(
+            TradeOrder.buyer_organization_id == buyer_organization_id,
+            TradeOrder.idempotency_key == idempotency_key,
+        )
+    )
+    if existing is None:
+        return None
+    if existing.market_id != market_id:
+        raise HTTPException(status_code=409, detail="Idempotency key was already used for a different market")
+    existing_lines = db.scalars(
+        select(TradeOrderLine).where(TradeOrderLine.order_id == existing.id)
+    ).all()
+    expected = sorted(
+        (str(item.produce_lot_id), Decimal(item.quantity_kg)) for item in items
+    )
+    actual = sorted(
+        (str(line.produce_lot_id), Decimal(line.quantity_kg)) for line in existing_lines
+    )
+    if actual != expected:
+        raise HTTPException(status_code=409, detail="Idempotency key was already used for a different order payload")
+    return existing
+
 @router.get("/markets/{market_id}/lots", response_model=list[LotRead])
 def list_lots(market_id: UUID, organization_id: UUID, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     market = db.get(Market, market_id)
@@ -87,7 +117,7 @@ def create_order(market_id: UUID, payload: OrderCreate, idempotency_key: str = H
     if buyer is None or not buyer.is_active or buyer.organization_type != "buyer":
         raise HTTPException(status_code=422, detail="Active buyer organization is required")
     require_permission(buyer.id, user, db, "orders.write")
-    existing = db.scalar(select(TradeOrder).where(TradeOrder.buyer_organization_id == buyer.id, TradeOrder.idempotency_key == idempotency_key))
+    existing = _existing_order(db, buyer.id, market_id, idempotency_key, payload.items)
     if existing:
         return existing
     order = TradeOrder(market_id=market_id, buyer_organization_id=buyer.id, order_number=_order_number(), status="pending", total_amount_irr=Decimal(0), idempotency_key=idempotency_key)
@@ -119,7 +149,7 @@ def create_order(market_id: UUID, payload: OrderCreate, idempotency_key: str = H
         raise
     except IntegrityError:
         db.rollback()
-        existing = db.scalar(select(TradeOrder).where(TradeOrder.buyer_organization_id == buyer.id, TradeOrder.idempotency_key == idempotency_key))
+        existing = _existing_order(db, buyer.id, market_id, idempotency_key, payload.items)
         if existing:
             return existing
         raise HTTPException(status_code=409, detail="Order could not be created; retry with the same idempotency key")
