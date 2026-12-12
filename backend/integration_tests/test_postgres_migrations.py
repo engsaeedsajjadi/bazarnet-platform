@@ -1,4 +1,9 @@
+from datetime import datetime, timezone
+import uuid
+
+import pytest
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
 
 from app.core.database import engine
 from app.main import app
@@ -86,3 +91,127 @@ def test_trade_resource_scope_composite_constraints_exist():
         "market_shipments",
         ("order_id", "id"),
     )
+
+
+def test_postgres_rejects_cross_market_order_and_cross_order_shipment_tickets():
+    operator_id = uuid.uuid4()
+    buyer_id = uuid.uuid4()
+    logistics_id = uuid.uuid4()
+    market_a_id, market_b_id = uuid.uuid4(), uuid.uuid4()
+    order_a_id, order_b_id = uuid.uuid4(), uuid.uuid4()
+    shipment_b_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            connection.execute(
+                text("""
+                    INSERT INTO organizations (id, name, slug, organization_type)
+                    VALUES
+                        (:operator_id, 'Scope Test Operator', :operator_slug, 'market_operator'),
+                        (:buyer_id, 'Scope Test Buyer', :buyer_slug, 'buyer'),
+                        (:logistics_id, 'Scope Test Logistics', :logistics_slug, 'logistics')
+                """),
+                {
+                    "operator_id": operator_id,
+                    "operator_slug": f"scope-operator-{operator_id.hex}",
+                    "buyer_id": buyer_id,
+                    "buyer_slug": f"scope-buyer-{buyer_id.hex}",
+                    "logistics_id": logistics_id,
+                    "logistics_slug": f"scope-logistics-{logistics_id.hex}",
+                },
+            )
+            connection.execute(
+                text("""
+                    INSERT INTO markets (id, organization_id, name, slug, city)
+                    VALUES
+                        (:market_a_id, :operator_id, 'Scope Market A', :slug_a, 'Mashhad'),
+                        (:market_b_id, :operator_id, 'Scope Market B', :slug_b, 'Mashhad')
+                """),
+                {
+                    "market_a_id": market_a_id,
+                    "market_b_id": market_b_id,
+                    "operator_id": operator_id,
+                    "slug_a": f"scope-a-{market_a_id.hex}",
+                    "slug_b": f"scope-b-{market_b_id.hex}",
+                },
+            )
+            connection.execute(
+                text("""
+                    INSERT INTO trade_orders
+                        (id, market_id, buyer_organization_id, order_number, idempotency_key)
+                    VALUES
+                        (:order_a_id, :market_a_id, :buyer_id, :number_a, :key_a),
+                        (:order_b_id, :market_b_id, :buyer_id, :number_b, :key_b)
+                """),
+                {
+                    "order_a_id": order_a_id,
+                    "market_a_id": market_a_id,
+                    "order_b_id": order_b_id,
+                    "market_b_id": market_b_id,
+                    "buyer_id": buyer_id,
+                    "number_a": f"BN-SCOPE-{order_a_id.hex[:12]}",
+                    "number_b": f"BN-SCOPE-{order_b_id.hex[:12]}",
+                    "key_a": f"scope-key-a-{order_a_id.hex}",
+                    "key_b": f"scope-key-b-{order_b_id.hex}",
+                },
+            )
+            connection.execute(
+                text("""
+                    INSERT INTO market_shipments
+                        (id, order_id, logistics_organization_id, shipment_number,
+                         vehicle_plate, planned_at)
+                    VALUES
+                        (:shipment_id, :order_id, :logistics_id, :shipment_number,
+                         'IR-SCOPE-01', :planned_at)
+                """),
+                {
+                    "shipment_id": shipment_b_id,
+                    "order_id": order_b_id,
+                    "logistics_id": logistics_id,
+                    "shipment_number": f"SHP-SCOPE-{shipment_b_id.hex[:12]}",
+                    "planned_at": now,
+                },
+            )
+
+            with pytest.raises(IntegrityError):
+                with connection.begin_nested():
+                    connection.execute(
+                        text("""
+                            INSERT INTO weigh_tickets
+                                (id, market_id, order_id, ticket_number, vehicle_plate,
+                                 gross_kg, tare_kg, net_kg)
+                            VALUES
+                                (:id, :market_id, :order_id, :ticket_number, 'IR-SCOPE-01',
+                                 1200, 200, 1000)
+                        """),
+                        {
+                            "id": uuid.uuid4(),
+                            "market_id": market_b_id,
+                            "order_id": order_a_id,
+                            "ticket_number": f"WT-SCOPE-{uuid.uuid4().hex[:12]}",
+                        },
+                    )
+
+            with pytest.raises(IntegrityError):
+                with connection.begin_nested():
+                    connection.execute(
+                        text("""
+                            INSERT INTO weigh_tickets
+                                (id, market_id, order_id, shipment_id, ticket_number,
+                                 vehicle_plate, gross_kg, tare_kg, net_kg)
+                            VALUES
+                                (:id, :market_id, :order_id, :shipment_id, :ticket_number,
+                                 'IR-SCOPE-01', 1200, 200, 1000)
+                        """),
+                        {
+                            "id": uuid.uuid4(),
+                            "market_id": market_a_id,
+                            "order_id": order_a_id,
+                            "shipment_id": shipment_b_id,
+                            "ticket_number": f"WT-SCOPE-{uuid.uuid4().hex[:12]}",
+                        },
+                    )
+        finally:
+            transaction.rollback()
