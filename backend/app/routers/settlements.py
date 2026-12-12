@@ -42,6 +42,30 @@ def _operator_invoice_query(organization_id: UUID, invoice_id: UUID | None = Non
     return query
 
 
+def _existing_payment(
+    db: Session,
+    organization_id: UUID,
+    idempotency_key: str,
+    *,
+    direction: str,
+    invoice_id: UUID | None = None,
+    settlement_batch_id: UUID | None = None,
+):
+    existing = db.scalar(select(FinancePayment).where(
+        FinancePayment.organization_id == organization_id,
+        FinancePayment.idempotency_key == idempotency_key,
+    ))
+    if existing is None:
+        return None
+    if (
+        existing.direction != direction
+        or existing.invoice_id != invoice_id
+        or existing.settlement_batch_id != settlement_batch_id
+    ):
+        raise HTTPException(status_code=409, detail="Idempotency key was already used for a different payment resource")
+    return existing
+
+
 def _account(db: Session, organization_id: UUID, code: str):
     account = db.scalar(select(FinanceAccount).where(
         FinanceAccount.organization_id == organization_id,
@@ -220,7 +244,10 @@ def create_settlement(organization_id: UUID, payload: SettlementCreate, user: Us
 @router.post("/organizations/{organization_id}/finance/settlements/{batch_id}/payments", response_model=PaymentRead, status_code=status.HTTP_201_CREATED)
 def pay_settlement(organization_id: UUID, batch_id: UUID, payload: PaymentCreate, idempotency_key: str = Header(min_length=8, max_length=100, alias="Idempotency-Key"), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     require_permission(organization_id, user, db, "finance.settlements.manage")
-    existing = db.scalar(select(FinancePayment).where(FinancePayment.organization_id == organization_id, FinancePayment.idempotency_key == idempotency_key))
+    existing = _existing_payment(
+        db, organization_id, idempotency_key,
+        direction="outbound", settlement_batch_id=batch_id,
+    )
     if existing:
         return existing
     batch = db.scalar(select(SettlementBatch).where(SettlementBatch.id == batch_id, SettlementBatch.organization_id == organization_id).with_for_update())
@@ -280,7 +307,10 @@ def pay_settlement(organization_id: UUID, batch_id: UUID, payload: PaymentCreate
 @router.post("/organizations/{organization_id}/finance/invoices/{invoice_id}/payments", response_model=PaymentRead, status_code=status.HTTP_201_CREATED)
 def receive_invoice_payment(organization_id: UUID, invoice_id: UUID, payload: PaymentCreate, idempotency_key: str = Header(min_length=8, max_length=100, alias="Idempotency-Key"), user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     require_permission(organization_id, user, db, "finance.payments.manage")
-    existing = db.scalar(select(FinancePayment).where(FinancePayment.organization_id == organization_id, FinancePayment.idempotency_key == idempotency_key))
+    existing = _existing_payment(
+        db, organization_id, idempotency_key,
+        direction="inbound", invoice_id=invoice_id,
+    )
     if existing:
         return existing
     invoice = db.scalar(select(TradeInvoice).where(TradeInvoice.id == invoice_id, TradeInvoice.market_id.in_(select(Market.id).where(Market.organization_id == organization_id))).with_for_update())
