@@ -43,7 +43,7 @@ def create_lot(market_id: UUID, payload: LotCreate, user: User = Depends(get_cur
         raise HTTPException(status_code=422, detail="Active supplier or stallholder organization is required")
     try:
         require_permission(market.organization_id, user, db, "lots.write")
-    except HTTPException as market_access_error:
+    except HTTPException:
         # A stallholder may publish directly only when it has a current lease
         # inside this market. Supplier-market affiliation is not modelled yet,
         # so suppliers must be onboarded/published by the market operator.
