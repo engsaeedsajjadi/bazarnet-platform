@@ -9,14 +9,14 @@ class RegisterRequest(BaseModel):
     password: str = Field(min_length=12, max_length=128)
     organization_name: str = Field(min_length=2, max_length=200)
     organization_slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,98}[a-z0-9]$", max_length=100)
-    organization_type: str = "market_operator"
+    organization_type: str = "buyer"
 
     @model_validator(mode="after")
     def contact_required(self):
         if not self.email and not self.phone_e164:
             raise ValueError("Email or phone number is required")
-        if self.organization_type not in {"market_operator", "stallholder", "supplier", "buyer", "logistics"}:
-            raise ValueError("Unsupported organization type")
+        if self.organization_type not in {"stallholder", "supplier", "buyer", "logistics"}:
+            raise ValueError("Unsupported public registration organization type")
         return self
 
 class LoginRequest(BaseModel):
