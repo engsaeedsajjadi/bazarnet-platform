@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, String, UniqueConstraint, func, text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, ForeignKeyConstraint, Index, Numeric, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
@@ -135,6 +135,7 @@ class TradeOrder(Base):
     __tablename__ = "trade_orders"
     __table_args__ = (
         UniqueConstraint("buyer_organization_id", "idempotency_key", name="uq_order_buyer_idempotency"),
+        UniqueConstraint("market_id", "id", name="uq_trade_orders_market_id_id"),
         CheckConstraint("status in ('pending','confirmed','cancelled','completed')", name="ck_order_status"),
         CheckConstraint("total_amount_irr >= 0", name="ck_order_total_nonnegative"),
         Index("ix_orders_market_status_created", "market_id", "status", "created_at"),
@@ -174,6 +175,8 @@ class WeighTicket(Base):
         CheckConstraint("capture_method in ('manual','device')", name="ck_weigh_capture_method"),
         Index("ix_weigh_tickets_market_captured", "market_id", "captured_at"),
         Index("ix_weigh_tickets_shipment", "shipment_id"),
+        ForeignKeyConstraint(["market_id", "order_id"], ["trade_orders.market_id", "trade_orders.id"], name="fk_weigh_tickets_market_order", ondelete="RESTRICT"),
+        ForeignKeyConstraint(["order_id", "shipment_id"], ["market_shipments.order_id", "market_shipments.id"], name="fk_weigh_tickets_order_shipment", ondelete="RESTRICT"),
     )
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     market_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("markets.id", ondelete="RESTRICT"), nullable=False)
@@ -195,6 +198,7 @@ class MarketShipment(Base):
     __table_args__ = (
         CheckConstraint("status in ('planned','loading','in_transit','delivered','cancelled')", name="ck_shipment_status"),
         Index("ix_shipments_order_status", "order_id", "status"),
+        UniqueConstraint("order_id", "id", name="uq_market_shipments_order_id_id"),
     )
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     order_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("trade_orders.id", ondelete="RESTRICT"), nullable=False)
