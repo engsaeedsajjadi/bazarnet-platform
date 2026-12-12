@@ -13,6 +13,10 @@ router = APIRouter(prefix="/auth", tags=["authentication"])
 
 @router.post("/register", response_model=OrganizationRead, status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)):
+    # Market-operator tenants require a trusted provisioning workflow.
+    # Never allow public self-registration to create a privileged operator.
+    if payload.organization_type == "market_operator":
+        raise HTTPException(status_code=403, detail="Market operator organizations require platform-admin provisioning")
     email = payload.email.lower() if payload.email else None
     if email and db.scalar(select(User.id).where(User.email == email)):
         raise HTTPException(status_code=409, detail="Email is already registered")
