@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import uuid
 
 import pytest
@@ -100,7 +100,7 @@ def test_postgres_rejects_cross_market_order_and_cross_order_shipment_tickets():
     market_a_id, market_b_id = uuid.uuid4(), uuid.uuid4()
     order_a_id, order_b_id = uuid.uuid4(), uuid.uuid4()
     shipment_b_id = uuid.uuid4()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     with engine.connect() as connection:
         transaction = connection.begin()
@@ -175,7 +175,7 @@ def test_postgres_rejects_cross_market_order_and_cross_order_shipment_tickets():
                 },
             )
 
-            with pytest.raises(IntegrityError):
+            with pytest.raises(IntegrityError):  # noqa: SIM117
                 with connection.begin_nested():
                     connection.execute(
                         text("""
@@ -194,7 +194,7 @@ def test_postgres_rejects_cross_market_order_and_cross_order_shipment_tickets():
                         },
                     )
 
-            with pytest.raises(IntegrityError):
+            with pytest.raises(IntegrityError):  # noqa: SIM117
                 with connection.begin_nested():
                     connection.execute(
                         text("""
