@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from app.core.dependencies import require_membership, require_permission
 from app.models import User
+from app.routers.settlements import _operator_invoice_query
 
 
 def test_permission_requires_active_membership_and_organization_owned_role():
@@ -62,3 +63,23 @@ def test_platform_admin_bypasses_role_lookup_only_for_existing_active_organizati
     require_permission(uuid4(), user, db, "markets.write")
 
     db.scalar.assert_called_once()
+
+
+
+def test_settlement_invoice_query_is_scoped_to_the_requesting_market_operator():
+    organization_id = uuid4()
+    statement = _operator_invoice_query(organization_id)
+    sql = str(statement)
+
+    assert "JOIN markets" in sql
+    assert "markets.organization_id =" in sql
+
+
+def test_settlement_invoice_lookup_keeps_invoice_id_inside_operator_scope():
+    organization_id = uuid4()
+    invoice_id = uuid4()
+    statement = _operator_invoice_query(organization_id, invoice_id)
+    sql = str(statement)
+
+    assert "markets.organization_id =" in sql
+    assert "trade_invoices.id =" in sql
