@@ -1,0 +1,1 @@
+"""BazarNet application package."""
