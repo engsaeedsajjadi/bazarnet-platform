@@ -48,7 +48,7 @@ def create_lot(market_id: UUID, payload: LotCreate, user: User = Depends(get_cur
         # inside this market. Supplier-market affiliation is not modelled yet,
         # so suppliers must be onboarded/published by the market operator.
         if seller.organization_type != "stallholder":
-            raise market_access_error
+            raise
         require_permission(seller.id, user, db, "lots.write")
         now = datetime.now(UTC)
         active_lease_id = db.scalar(
@@ -64,7 +64,7 @@ def create_lot(market_id: UUID, payload: LotCreate, user: User = Depends(get_cur
             .limit(1)
         )
         if active_lease_id is None:
-            raise market_access_error
+            raise
     lot = ProduceLot(market_id=market.id, seller_organization_id=seller.id, product_name=payload.product_name.strip(), grade=payload.grade, origin=payload.origin, harvest_date=payload.harvest_date, quantity_kg=payload.quantity_kg, reserved_kg=Decimal(0), unit_price_irr=payload.unit_price_irr, status="published")
     db.add(lot)
     try:
